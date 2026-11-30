@@ -11,8 +11,7 @@ interface ITunesApiService {
         @Query("term") query: String,
         @Query("media") media: String = "music",
         @Query("entity") entity: String = "song",
-        @Query("limit") limit: Int = 50,
-        @Query("attribute") attribute: String = "songTerm"
+        @Query("limit") limit: Int = 50
     ): Response<ITunesSearchResponse>
 
     @GET("lookup")
@@ -22,18 +21,29 @@ interface ITunesApiService {
     ): Response<ITunesSearchResponse>
 }
 
+interface DeezerApiService {
+    @GET("search")
+    suspend fun searchTracks(
+        @Query("q") query: String,
+        @Query("limit") limit: Int = 30
+    ): Response<DeezerSearchResponse>
+
+    @GET("chart/0/tracks")
+    suspend fun getChartTracks(
+        @Query("limit") limit: Int = 25
+    ): Response<DeezerSearchResponse>
+}
+
 interface PipedApiService {
     @GET("search")
     suspend fun search(
         @Query("q") query: String,
-        @Query("filter") filter: String = "music",
-        @Query("page") page: Int = 1
+        @Query("filter") filter: String = "music_songs"
     ): Response<PipedSearchResponse>
 
     @GET("streams/{videoId}")
     suspend fun getStreams(
-        @Path("videoId") videoId: String,
-        @Query("fields") fields: String = "audioStreams,adaptiveFormats"
+        @Path("videoId") videoId: String
     ): Response<PipedStreamResponse>
 
     @GET("nextpage")
@@ -48,12 +58,11 @@ interface InvidiousApiService {
         @Query("q") query: String,
         @Query("type") type: String = "video",
         @Query("page") page: Int = 1
-    ): Response<InvidiousSearchResponse>
+    ): Response<List<InvidiousVideo>>
 
-    @GET("api/v1/streams/{videoId}")
+    @GET("api/v1/videos/{videoId}")
     suspend fun getStreams(
-        @Path("videoId") videoId: String,
-        @Query("fields") fields: String = "adaptiveFormats,formatStreams"
+        @Path("videoId") videoId: String
     ): Response<InvidiousStreamResponse>
 }
 
@@ -74,29 +83,14 @@ interface LRCLibApiService {
 }
 
 interface JioSaavnApiService {
-    @GET("search")
+    @GET("search/songs")
     suspend fun search(
         @Query("query") query: String,
-        @Query("type") type: String = "song",
-        @Query("limit") limit: Int = 50
+        @Query("limit") limit: Int = 30
     ): Response<JioSaavnSearchResponse>
 
-    @GET("song")
+    @GET("songs/{id}")
     suspend fun getSongDetails(
-        @Query("id") id: String,
-        @Query("lyrics") lyrics: Boolean = false
-    ): Response<JioSaavnSongDetailsResponse>
+        @Path("id") id: String
+    ): Response<JioSaavnSearchResponse>
 }
-
-data class JioSaavnSongDetailsResponse(
-    val id: String,
-    val name: String,
-    val primaryArtists: String,
-    val album: JioSaavnAlbum? = null,
-    val duration: Int? = null,
-    val image: List<JioSaavnImage>? = null,
-    val downloadUrl: List<JioSaavnDownloadUrl>? = null,
-    val mediaUrl: String? = null,
-    val explicitContent: Int? = 0,
-    val lyrics: String? = null
-)

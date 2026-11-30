@@ -1,268 +1,398 @@
 package com.mymusicapp.ui.main
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.media.MediaMetadataRetriever
-import android.net.Uri
-import androidx.compose.foundation.Image
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.blendMode
-import androidx.compose.ui.graphics.colorspace.ColorSpace
-import androidx.compose.ui.graphics.drawscope.drawRect
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.mymusicapp.R
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.palette.graphics.Palette
+import coil3.ImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.toBitmap
 import com.mymusicapp.data.model.LyricLine
 import com.mymusicapp.data.model.Track
+import com.mymusicapp.ui.components.TrackArtwork
 import com.mymusicapp.ui.player.MediaPlaybackService
 import com.mymusicapp.ui.player.PlayerViewModel
-import coil3.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(
-    playerViewModel: PlayerViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    playerViewModel: PlayerViewModel,
+    onCloseClick: () -> Unit = {}
 ) {
-    val currentTrack = playerViewModel.currentTrack.collectAsStateWithLifecycle()
-    val playbackState = playerViewModel.playbackState.collectAsStateWithLifecycle()
-    val currentPosition = playerViewModel.currentPosition.collectAsStateWithLifecycle()
-    val totalDuration = playerViewModel.totalDuration.collectAsStateWithLifecycle()
-    val lyrics = playerViewModel.lyrics.collectAsStateWithLifecycle()
-    val isPlaying = playbackState.value == MediaPlaybackService.PlaybackState.PLAYING
-    val shuffleMode = playerViewModel.shuffleMode.collectAsStateWithLifecycle()
-    val repeatMode = playerViewModel.repeatMode.collectAsStateWithLifecycle()
-    val volume = playerViewModel.volume.collectAsStateWithLifecycle()
+    val currentTrack by playerViewModel.currentTrack.collectAsStateWithLifecycle()
+    val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
+    val currentPosition by playerViewModel.currentPosition.collectAsStateWithLifecycle()
+    val totalDuration by playerViewModel.totalDuration.collectAsStateWithLifecycle()
+    val lyrics by playerViewModel.lyrics.collectAsStateWithLifecycle()
+    val isLoadingLyrics by playerViewModel.isLoadingLyrics.collectAsStateWithLifecycle()
+    val queue by playerViewModel.queue.collectAsStateWithLifecycle()
+    val currentQueueIndex by playerViewModel.currentQueueIndex.collectAsStateWithLifecycle()
+    val shuffleMode by playerViewModel.shuffleMode.collectAsStateWithLifecycle()
+    val repeatMode by playerViewModel.repeatMode.collectAsStateWithLifecycle()
+    val volume by playerViewModel.volume.collectAsStateWithLifecycle()
+    val isFavorite by playerViewModel.isFavorite(currentTrack?.id.orEmpty())
+        .collectAsStateWithLifecycle(initialValue = false)
 
-    // Dynamic colors from artwork
-    val dominantColors by remember { mutableStateOf<DominantColors?>(null) }
-    val artworkBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    val isPlaying = playbackState == MediaPlaybackService.PlaybackState.PLAYING
+    val isBuffering = playbackState == MediaPlaybackService.PlaybackState.BUFFERING
 
+    var dominantColors by remember { mutableStateOf<DominantColors?>(null) }
+    var showLyrics by remember { mutableStateOf(false) }
+    var showQueueSheet by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
-    // Extract colors from artwork
-    LaunchedEffect(currentTrack.value?.artworkUrl) {
-        val url = currentTrack.value?.artworkUrl
-        if (url != null) {
-            val bitmap = withContext(Dispatchers.IO) {
-                try {
-                    val imageRequest = ImageRequest.Builder(context)
-                        .data(url)
-                        .target(512, 512)
-                        .build()
-                    val drawable = coil3.ImageLoader(context).execute(imageRequest).drawable
-                    if (drawable != null) {
-                        val bmp = Bitmap.createBitmap(drawable.intrinsicWidth, drawable.intrinsicHeight, Bitmap.Config.ARGB_8888)
-                        val canvas = android.graphics.Canvas(bmp)
-                        drawable.setBounds(0, 0, canvas.width, canvas.height)
-                        drawable.draw(canvas)
-                        bmp
-                    } else null
-                } catch (e: Exception) {
+    LaunchedEffect(currentTrack?.artworkUrl) {
+        val url = currentTrack?.artworkUrl
+        if (url.isNullOrBlank()) {
+            dominantColors = null
+            return@LaunchedEffect
+        }
+        dominantColors = withContext(Dispatchers.IO) {
+            try {
+                val request = ImageRequest.Builder(context)
+                    .data(url)
+                    .size(256, 256)
+                    .allowHardware(false)
+                    .build()
+                val result = ImageLoader(context).execute(request)
+                if (result is SuccessResult) {
+                    val bitmap = result.image.toBitmap()
+                    extractDominantColors(bitmap)
+                } else {
                     null
                 }
-            }
-
-            if (bitmap != null) {
-                artworkBitmap.value = bitmap
-                val colors = extractDominantColors(bitmap)
-                dominantColors.value = colors
+            } catch (_: Exception) {
+                null
             }
         }
     }
 
-    val showLyrics = remember { mutableStateOf(false) }
-
-    val backgroundColor = dominantColors?.vibrant?.toArgb() ?:
-                         dominantColors?.muted?.toArgb() ?:
-                         MaterialTheme.colorScheme.surface.toArgb()
+    val topGradientColor = dominantColors?.darkVibrant ?: Color(0xFF2B1018)
+    val midGradientColor = dominantColors?.darkMuted ?: Color(0xFF141418)
+    val bottomGradientColor = Color(0xFF08080A)
 
     Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter
-    ) {
-        // Background with dynamic gradient
-        Box(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            // Full-screen artwork background
-            AsyncImage(
-                model = currentTrack.value?.artworkUrl,
-                contentDescription = "Album artwork",
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
-
-            // Gradient overlay for text readability
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        // Apply a dark gradient overlay
-                    }
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.0f),
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.1f),
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.3f),
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                            ),
-                            startY = 0f,
-                            endY = 1f
-                        )
-                    )
-            )
-
-            // Dynamic color tint
-            if (dominantColors != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
-                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.1f),
-                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
-                                )
-                            )
-                        )
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(topGradientColor, midGradientColor, bottomGradientColor)
                 )
-            }
-        }
-
-        // Main Content
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Bar
             PlayerTopBar(
-                onCloseClick = { /* Navigate back */ }
+                isFavorite = isFavorite,
+                onCloseClick = onCloseClick,
+                onFavoriteClick = { currentTrack?.let { playerViewModel.toggleFavorite(it) } },
+                onDownloadClick = { currentTrack?.let { playerViewModel.downloadTrack(it) } }
             )
 
-            // Artwork & Track Info
-            if (!showLyrics.value) {
+            if (!showLyrics) {
                 PlayerArtworkSection(
-                    track = currentTrack.value,
-                    artworkBitmap = artworkBitmap,
-                    dominantColors = dominantColors
+                    track = currentTrack,
+                    isPlaying = isPlaying,
+                    dominantColors = dominantColors,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
             } else {
                 PlayerLyricsSection(
-                    lyrics = lyrics.value,
-                    currentPosition = currentPosition.value,
-                    dominantColors = dominantColors
-                )
-            }
-
-            // Track Info (always visible when not in lyrics mode)
-            if (!showLyrics.value && currentTrack.value != null) {
-                PlayerTrackInfo(
-                    track = currentTrack.value!!,
+                    lyrics = lyrics,
+                    isLoading = isLoadingLyrics,
+                    currentPosition = currentPosition,
                     dominantColors = dominantColors,
-                    onLyricsClick = { showLyrics.value = true }
+                    modifier = Modifier.weight(1f)
                 )
             }
 
-            // Playback Controls
+            currentTrack?.let { track ->
+                PlayerTrackInfo(
+                    track = track,
+                    showLyrics = showLyrics,
+                    onToggleLyrics = { showLyrics = !showLyrics }
+                )
+            }
+
             PlayerControls(
                 isPlaying = isPlaying,
-                currentPosition = currentPosition.value,
-                totalDuration = totalDuration.value,
+                isBuffering = isBuffering,
+                currentPosition = currentPosition,
+                totalDuration = totalDuration,
                 onPlayPauseClick = { playerViewModel.playPause() },
                 onPreviousClick = { playerViewModel.playPrevious() },
                 onNextClick = { playerViewModel.playNext() },
-                onSeek = { position -> playerViewModel.seekTo(position) },
+                onSeek = { playerViewModel.seekTo(it) },
                 onShuffleClick = { playerViewModel.toggleShuffle() },
                 onRepeatClick = { playerViewModel.toggleRepeat() },
-                shuffleMode = shuffleMode.value,
-                repeatMode = repeatMode.value,
-                dominantColors = dominantColors,
-                onLyricsClick = { showLyrics.value = true }
+                shuffleMode = shuffleMode,
+                repeatMode = repeatMode,
+                accentColor = dominantColors?.vibrant ?: MaterialTheme.colorScheme.primary
             )
 
-            // Volume Slider
             PlayerVolumeControl(
-                volume = volume.value,
-                onVolumeChange = { playerViewModel.setVolume(it) },
-                dominantColors = dominantColors
+                volume = volume,
+                onVolumeChange = { playerViewModel.setVolume(it) }
             )
 
-            // Queue button
-            PlayerQueueButton(dominantColors = dominantColors)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                TextButton(onClick = { showLyrics = !showLyrics }) {
+                    Icon(
+                        imageVector = Icons.Filled.Lyrics,
+                        contentDescription = "Lyrics",
+                        tint = if (showLyrics) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (showLyrics) "Artwork" else "Lyrics",
+                        color = if (showLyrics) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.8f)
+                    )
+                }
 
-            // Bottom spacing for navigation bar
-            androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(24.dp))
+                TextButton(onClick = { showQueueSheet = true }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                        contentDescription = "Queue",
+                        tint = Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Up Next (${queue.size})",
+                        color = Color.White.copy(alpha = 0.8f)
+                    )
+                }
+            }
+        }
+
+        if (showQueueSheet) {
+            ModalBottomSheet(
+                onDismissRequest = { showQueueSheet = false },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Playing Next",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (queue.isNotEmpty()) {
+                            TextButton(onClick = { playerViewModel.clearQueue() }) {
+                                Text("Clear")
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LazyColumn(
+                        modifier = Modifier.height(340.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(queue, key = { index, t -> "${t.id}_$index" }) { index, track ->
+                            val isCurrent = index == currentQueueIndex
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        else Color.Transparent
+                                    )
+                                    .clickable {
+                                        playerViewModel.playTrack(track, queue, index)
+                                    }
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TrackArtwork(
+                                    artworkUrl = track.artworkUrl,
+                                    contentDescription = track.title,
+                                    modifier = Modifier.size(44.dp),
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = track.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = track.artist,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(onClick = { playerViewModel.removeFromQueue(index) }) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription = "Remove",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+            }
         }
     }
 }
 
 @Composable
-fun PlayerTopBar(onCloseClick: () -> Unit) {
+fun PlayerTopBar(
+    isFavorite: Boolean,
+    onCloseClick: () -> Unit,
+    onFavoriteClick: () -> Unit,
+    onDownloadClick: () -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .height(56.dp),
+            .height(48.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        androidx.compose.material3.IconButton(onClick = onCloseClick) {
+        IconButton(onClick = onCloseClick) {
             Icon(
-                androidx.compose.material.icons.filled.Close,
+                imageVector = Icons.Filled.KeyboardArrowDown,
                 contentDescription = "Close player",
-                tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(24.dp)
+                tint = Color.White,
+                modifier = Modifier.size(28.dp)
             )
         }
 
         Text(
             text = "Now Playing",
-            style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White.copy(alpha = 0.85f)
         )
 
-        androidx.compose.material3.IconButton(onClick = { /* Show menu */ }) {
-            Icon(
-                androidx.compose.material.icons.filled.MoreVert,
-                contentDescription = "More options",
-                tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(24.dp)
-            )
+        Row {
+            IconButton(onClick = onFavoriteClick) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    contentDescription = "Favorite",
+                    tint = if (isFavorite) MaterialTheme.colorScheme.primary else Color.White
+                )
+            }
+            IconButton(onClick = onDownloadClick) {
+                Icon(
+                    imageVector = Icons.Filled.Download,
+                    contentDescription = "Download",
+                    tint = Color.White
+                )
+            }
         }
     }
 }
@@ -270,54 +400,46 @@ fun PlayerTopBar(onCloseClick: () -> Unit) {
 @Composable
 fun PlayerArtworkSection(
     track: Track?,
-    artworkBitmap: Bitmap?,
-    dominantColors: DominantColors?
+    isPlaying: Boolean,
+    dominantColors: DominantColors?,
+    modifier: Modifier = Modifier
 ) {
-    val artworkSize = 280.dp
-
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.Center
     ) {
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 24.dp))
-
         Box(
-            modifier = Modifier.size(artworkSize),
+            modifier = Modifier.size(280.dp),
             contentAlignment = Alignment.Center
         ) {
-            // Shadow/glow effect
-            if (dominantColors != null) {
+            if (dominantColors?.vibrant != null) {
                 Box(
                     modifier = Modifier
-                        .size(artworkSize)
+                        .size(292.dp)
                         .background(
                             Brush.radialGradient(
-                                listOf(
-                                    Color(dominantColors.vibrant?.copy(alpha = 0.4f).toArgb() ?: Color.Transparent.toArgb()),
+                                colors = listOf(
+                                    dominantColors.vibrant.copy(alpha = 0.35f),
                                     Color.Transparent
-                                ),
-                                center = androidx.compose.ui.geometry.Offset(artworkSize.value / 2, artworkSize.value / 2),
-                                radius = artworkSize.value * 0.7f
+                                )
                             )
                         )
-                        .clip(androidx.compose.foundation.shape.CircleShape)
                 )
             }
 
-            // Artwork
-            AsyncImage(
-                model = track?.artworkUrl,
+            TrackArtwork(
+                artworkUrl = track?.artworkUrl,
                 contentDescription = track?.title ?: "Album artwork",
                 modifier = Modifier
-                    .size(artworkSize)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-                    .shadow(20.dp, RoundedCornerShape(8.dp), androidx.compose.material3.MaterialTheme.colorScheme.shadow.toArgb())
+                    .size(268.dp)
+                    .shadow(20.dp, RoundedCornerShape(16.dp)),
+                shape = RoundedCornerShape(16.dp)
             )
         }
 
-        // Animated equalizer bars when playing
-        if (track != null) {
+        if (isPlaying) {
+            Spacer(modifier = Modifier.height(14.dp))
             AnimatedEqualizer()
         }
     }
@@ -325,41 +447,38 @@ fun PlayerArtworkSection(
 
 @Composable
 fun AnimatedEqualizer() {
-    val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "")
+    val infiniteTransition = rememberInfiniteTransition(label = "eq")
     val barHeights = (0..4).map { index ->
         infiniteTransition.animateFloat(
-            initialValue = 0.3f,
+            initialValue = 0.25f,
             targetValue = 1f,
-            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-                animation = androidx.compose.animation.core.tween(
-                    durationMillis = 600 + index * 100,
-                    easing = androidx.compose.animation.core.LinearEasing
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = 450 + index * 90,
+                    easing = LinearEasing
                 ),
-                repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+                repeatMode = RepeatMode.Reverse
             ),
             label = "bar$index"
         )
     }
 
     Row(
-        modifier = Modifier
-            .padding(top = 16.dp)
-            .height(24.dp),
+        modifier = Modifier.height(20.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.Bottom
     ) {
-        barHeights.forEachIndexed { index, height ->
-            androidx.compose.animation.graphics.vector.AnimatedVector(
-                // Simple bar representation
+        barHeights.forEach { height ->
+            Box(
                 modifier = Modifier
                     .width(4.dp)
                     .fillMaxHeight()
                     .graphicsLayer {
                         scaleY = height.value
-                        transformOrigin = androidx.compose.ui.graphics.transformOrigin(0.5f, 1f)
+                        transformOrigin = TransformOrigin(0.5f, 1f)
                     }
                     .background(
-                        androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.primary,
                         shape = RoundedCornerShape(2.dp)
                     )
             )
@@ -370,99 +489,47 @@ fun AnimatedEqualizer() {
 @Composable
 fun PlayerTrackInfo(
     track: Track,
-    dominantColors: DominantColors?,
-    onLyricsClick: () -> Unit
+    showLyrics: Boolean,
+    onToggleLyrics: () -> Unit
 ) {
-    val textColor = dominantColors?.vibrant?.copy(alpha = 0.9f)
-        ?: androidx.compose.material3.MaterialTheme.colorScheme.onSurface
-    val secondaryColor = dominantColors?.muted?.copy(alpha = 0.7f)
-        ?: androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
-
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 32.dp, top = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = track.title,
-            style = androidx.compose.material3.MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = textColor,
-            textAlign = androidx.compose.ui.text.TextAlign.Center,
-            maxLines = 2,
-            overflow = androidx.compose.ui.text.TextOverflow.Ellipsis
-        )
-
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 4.dp))
-
-        Text(
-            text = track.artist,
-            style = androidx.compose.material3.MaterialTheme.typography.titleLarge,
-            color = secondaryColor,
-            textAlign = androidx.compose.ui.text.TextAlign.Center,
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.TextOverflow.Ellipsis
-        )
-
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 4.dp))
-
-        Row(
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = track.album,
-                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                color = secondaryColor.copy(alpha = 0.7f),
+                text = track.title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis
             )
-
-            if (track.source != null) {
-                Text(
-                    text = " • ",
-                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                    color = secondaryColor.copy(alpha = 0.5f)
-                )
-                Text(
-                    text = track.source.name,
-                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                    color = secondaryColor.copy(alpha = 0.5f)
-                )
-            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = if (track.album.isNotBlank()) "${track.artist} • ${track.album}" else track.artist,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.72f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 16.dp))
+        Spacer(modifier = Modifier.width(12.dp))
 
-        // Lyrics button
-        androidx.compose.material3.OutlinedButton(
-            onClick = onLyricsClick,
-            modifier = Modifier.width(120.dp),
-            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                contentColor = textColor,
-                containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.1f),
-                borderColor = textColor.copy(alpha = 0.3f)
-            ),
-            shape = androidx.compose.material3.MaterialTheme.shapes.full
+        OutlinedButton(
+            onClick = onToggleLyrics,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+            shape = CircleShape
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    androidx.compose.material.icons.filled.Lyrics,
-                    contentDescription = "Lyrics",
-                    tint = textColor,
-                    modifier = Modifier.size(18.dp).padding(end = 8.dp)
-                )
-                Text(
-                    text = "Lyrics",
-                    style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-                    color = textColor
-                )
-            }
+            Text(
+                text = if (showLyrics) "Cover" else track.source.name,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White
+            )
         }
     }
 }
@@ -470,75 +537,62 @@ fun PlayerTrackInfo(
 @Composable
 fun PlayerLyricsSection(
     lyrics: List<LyricLine>,
+    isLoading: Boolean,
     currentPosition: Long,
-    dominantColors: DominantColors?
+    dominantColors: DominantColors?,
+    modifier: Modifier = Modifier
 ) {
-    val textColor = dominantColors?.vibrant?.copy(alpha = 0.9f)
-        ?: androidx.compose.material3.MaterialTheme.colorScheme.onSurface
-    val secondaryColor = dominantColors?.muted?.copy(alpha = 0.7f)
-        ?: androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
-    val highlightColor = dominantColors?.vibrant
-        ?: androidx.compose.material3.MaterialTheme.colorScheme.primary
+    val highlightColor = dominantColors?.lightVibrant ?: Color.White
 
-    // Find current lyric line
     val currentLineIndex = remember(currentPosition, lyrics) {
-        lyrics.indexOfFirst { line ->
-            line.timestamp <= currentPosition &&
-            (lyrics.indexOf(line) == lyrics.lastIndex || lyrics[lyrics.indexOf(line) + 1].timestamp > currentPosition)
-        }
+        lyrics.indexOfLast { it.timestamp <= currentPosition }
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 32.dp, vertical = 24.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            text = "Lyrics",
-            style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = textColor
-        )
-
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 24.dp))
-
-        if (lyrics.isEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    androidx.compose.material.icons.filled.Lyrics,
-                    contentDescription = "No lyrics",
-                    tint = secondaryColor.copy(alpha = 0.4f),
-                    modifier = Modifier.size(64.dp)
-                )
-                androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 16.dp))
-                Text(
-                    text = "No lyrics available",
-                    style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-                    color = secondaryColor
-                )
+        when {
+            isLoading -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Color.White)
+                }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .width(300.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                userScrollEnabled = true
-            ) {
-                items(lyrics) { line ->
-                    val isCurrent = lyrics.indexOf(line) == currentLineIndex
-                    LyricLineItem(
-                        line = line,
-                        isCurrent = isCurrent,
-                        textColor = textColor,
-                        highlightColor = highlightColor,
-                        secondaryColor = secondaryColor
+            lyrics.isEmpty() -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Lyrics,
+                        contentDescription = "No lyrics",
+                        tint = Color.White.copy(alpha = 0.4f),
+                        modifier = Modifier.size(56.dp)
                     )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "No lyrics available",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White.copy(alpha = 0.7f)
+                    )
+                }
+            }
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    itemsIndexed(lyrics) { index, line ->
+                        val isCurrent = index == currentLineIndex
+                        LyricLineItem(
+                            line = line,
+                            isCurrent = isCurrent,
+                            highlightColor = highlightColor
+                        )
+                    }
                 }
             }
         }
@@ -549,21 +603,19 @@ fun PlayerLyricsSection(
 fun LyricLineItem(
     line: LyricLine,
     isCurrent: Boolean,
-    textColor: Color,
-    highlightColor: Color,
-    secondaryColor: Color
+    highlightColor: Color
 ) {
     Text(
         text = if (line.text.isBlank()) "♪" else line.text,
-        style = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(
-            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-            fontSize = if (isCurrent) 18.sp else 16.sp
+        style = MaterialTheme.typography.bodyLarge.copy(
+            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+            fontSize = if (isCurrent) 20.sp else 16.sp
         ),
-        color = if (isCurrent) highlightColor else textColor.copy(alpha = if (isCurrent) 1f else 0.6f),
-        textAlign = androidx.compose.ui.text.TextAlign.Center,
+        color = if (isCurrent) highlightColor else Color.White.copy(alpha = 0.5f),
+        textAlign = TextAlign.Start,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = 2.dp)
             .animateContentSize()
     )
 }
@@ -571,6 +623,7 @@ fun LyricLineItem(
 @Composable
 fun PlayerControls(
     isPlaying: Boolean,
+    isBuffering: Boolean,
     currentPosition: Long,
     totalDuration: Long,
     onPlayPauseClick: () -> Unit,
@@ -580,296 +633,199 @@ fun PlayerControls(
     onShuffleClick: () -> Unit,
     onRepeatClick: () -> Unit,
     shuffleMode: Boolean,
-    repeatMode: Int, // 0=off, 1=all, 2=one
-    dominantColors: DominantColors?,
-    onLyricsClick: () -> Unit
+    repeatMode: Int,
+    accentColor: Color
 ) {
-    val controlColor = dominantColors?.vibrant
-        ?: androidx.compose.material3.MaterialTheme.colorScheme.onSurface
-    val secondaryColor = dominantColors?.muted
-        ?: androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
-
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 32.dp, vertical = 16.dp),
+        modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Progress Bar
         PlayerProgressBar(
             currentPosition = currentPosition,
             totalDuration = totalDuration,
             onSeek = onSeek,
-            progressColor = controlColor,
-            bufferColor = controlColor.copy(alpha = 0.3f),
-            trackColor = secondaryColor.copy(alpha = 0.3f)
+            progressColor = Color.White,
+            trackColor = Color.White.copy(alpha = 0.28f)
         )
 
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // Main Controls
         Row(
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Shuffle
-            androidx.compose.material3.IconButton(onClick = onShuffleClick) {
+            IconButton(onClick = onShuffleClick) {
                 Icon(
-                    androidx.compose.material.icons.filled.Shuffle,
+                    imageVector = Icons.Filled.Shuffle,
                     contentDescription = "Shuffle",
-                    tint = if (shuffleMode) controlColor else secondaryColor.copy(alpha = 0.5f),
+                    tint = if (shuffleMode) accentColor else Color.White.copy(alpha = 0.55f),
                     modifier = Modifier.size(24.dp)
                 )
             }
 
-            // Previous
-            androidx.compose.material3.IconButton(onClick = onPreviousClick) {
+            IconButton(onClick = onPreviousClick) {
                 Icon(
-                    androidx.compose.material.icons.filled.SkipPrevious,
+                    imageVector = Icons.Filled.SkipPrevious,
                     contentDescription = "Previous",
-                    tint = controlColor,
-                    modifier = Modifier.size(36.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(38.dp)
                 )
             }
 
-            // Play/Pause (Large)
             Box(
                 modifier = Modifier
-                    .size(64.dp)
+                    .size(68.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.16f))
                     .clickable { onPlayPauseClick() },
                 contentAlignment = Alignment.Center
             ) {
-                androidx.compose.foundation.Canvas(modifier = Modifier.size(64.dp)) {
-                    // Background circle
-                    drawCircle(
-                        color = controlColor.copy(alpha = 0.15f),
-                        radius = 32.dp.toPx(),
-                        center = androidx.compose.ui.geometry.Offset(32.dp.toPx(), 32.dp.toPx())
+                if (isBuffering) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        modifier = Modifier.size(28.dp),
+                        strokeWidth = 2.5.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(38.dp)
                     )
                 }
-
-                Icon(
-                    if (isPlaying) {
-                        androidx.compose.material.icons.filled.Pause
-                    } else {
-                        androidx.compose.material.icons.filled.PlayArrow
-                    },
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = controlColor,
-                    modifier = Modifier.size(32.dp)
-                )
             }
 
-            // Next
-            androidx.compose.material3.IconButton(onClick = onNextClick) {
+            IconButton(onClick = onNextClick) {
                 Icon(
-                    androidx.compose.material.icons.filled.SkipNext,
+                    imageVector = Icons.Filled.SkipNext,
                     contentDescription = "Next",
-                    tint = controlColor,
-                    modifier = Modifier.size(36.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(38.dp)
                 )
             }
 
-            // Repeat
-            androidx.compose.material3.IconButton(onClick = onRepeatClick) {
+            IconButton(onClick = onRepeatClick) {
                 Icon(
-                    when (repeatMode) {
-                        1 -> androidx.compose.material.icons.filled.Repeat
-                        2 -> androidx.compose.material.icons.filled.RepeatOne
-                        else -> androidx.compose.material.icons.filled.Repeat
-                    },
-                    contentDescription = when (repeatMode) {
-                        1 -> "Repeat all"
-                        2 -> "Repeat one"
-                        else -> "Repeat off"
-                    },
-                    tint = if (repeatMode != 0) controlColor else secondaryColor.copy(alpha = 0.5f),
+                    imageVector = if (repeatMode == 1) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                    contentDescription = "Repeat",
+                    tint = if (repeatMode != 0) accentColor else Color.White.copy(alpha = 0.55f),
                     modifier = Modifier.size(24.dp)
-                )
-            }
-        }
-
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 16.dp))
-
-        // Lyrics Button
-        androidx.compose.material3.TextButton(onClick = onLyricsClick) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    androidx.compose.material.icons.filled.Lyrics,
-                    contentDescription = "Lyrics",
-                    tint = secondaryColor,
-                    modifier = Modifier.size(20.dp).padding(end = 8.dp)
-                )
-                Text(
-                    text = "Lyrics",
-                    style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-                    color = secondaryColor
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerProgressBar(
     currentPosition: Long,
     totalDuration: Long,
     onSeek: (Long) -> Unit,
     progressColor: Color,
-    bufferColor: Color,
     trackColor: Color
 ) {
-    val progress = if (totalDuration > 0) currentPosition.toFloat() / totalDuration.toFloat() else 0f
-    val sliderPosition = remember { mutableStateOf(progress) }
-    val isDragging = remember { mutableStateOf(false) }
+    val progress = if (totalDuration > 0) {
+        (currentPosition.toFloat() / totalDuration.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    var sliderPosition by remember { mutableFloatStateOf(progress) }
+    var isDragging by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Slider(
+            modifier = Modifier.fillMaxWidth(),
+            value = if (isDragging) sliderPosition else progress,
+            onValueChange = { value ->
+                sliderPosition = value
+                isDragging = true
+            },
+            onValueChangeFinished = {
+                val seekPosition = (sliderPosition * totalDuration).toLong()
+                onSeek(seekPosition)
+                isDragging = false
+            },
+            enabled = totalDuration > 0,
+            colors = SliderDefaults.colors(
+                thumbColor = progressColor,
+                activeTrackColor = progressColor,
+                inactiveTrackColor = trackColor
+            ),
+            thumb = {
+                Canvas(modifier = Modifier.size(14.dp)) {
+                    drawCircle(
+                        color = progressColor,
+                        radius = 7.dp.toPx(),
+                        center = Offset(size.width / 2f, size.height / 2f)
+                    )
+                }
+            }
+        )
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = formatTime(currentPosition),
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+                text = formatTime(if (isDragging) (sliderPosition * totalDuration).toLong() else currentPosition),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.7f)
             )
             Text(
                 text = formatTime(totalDuration),
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.7f)
             )
         }
-
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 4.dp))
-
-        Slider(
-            modifier = Modifier.fillMaxWidth(),
-            value = if (isDragging.value) sliderPosition.value else progress,
-            onValueChange = { value ->
-                sliderPosition.value = value
-                isDragging.value = true
-            },
-            onValueChangeFinished = {
-                val seekPosition = (sliderPosition.value * totalDuration).toLong()
-                onSeek(seekPosition)
-                isDragging.value = false
-            },
-            enabled = totalDuration > 0,
-            colors = androidx.compose.material3.SliderDefaults.colors(
-                thumbColor = progressColor,
-                trackColor = trackColor,
-                activeTrackColor = progressColor,
-                inactiveTrackColor = trackColor
-            ),
-            thumb = { enabled, pressed, focused, hovered ->
-                androidx.compose.foundation.Canvas(modifier = Modifier.size(16.dp)) {
-                    drawCircle(
-                        color = progressColor,
-                        radius = if (pressed) 8.dp.toPx() else 6.dp.toPx(),
-                        center = androidx.compose.ui.geometry.Offset(8.dp.toPx(), 8.dp.toPx())
-                    )
-                }
-            }
-        )
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerVolumeControl(
     volume: Float,
-    onVolumeChange: (Float) -> Unit,
-    dominantColors: DominantColors?
+    onVolumeChange: (Float) -> Unit
 ) {
-    val controlColor = dominantColors?.vibrant
-        ?: androidx.compose.material3.MaterialTheme.colorScheme.onSurface
-    val trackColor = dominantColors?.muted?.copy(alpha = 0.3f)
-        ?: androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 32.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            androidx.compose.material.icons.filled.VolumeDown,
+            imageVector = Icons.AutoMirrored.Filled.VolumeDown,
             contentDescription = "Volume down",
-            tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(24.dp)
+            tint = Color.White.copy(alpha = 0.7f),
+            modifier = Modifier.size(20.dp)
         )
 
         Slider(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 12.dp),
             value = volume,
             onValueChange = onVolumeChange,
-            colors = androidx.compose.material3.SliderDefaults.colors(
-                thumbColor = controlColor,
-                trackColor = trackColor,
-                activeTrackColor = controlColor,
-                inactiveTrackColor = trackColor
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = Color.White,
+                inactiveTrackColor = Color.White.copy(alpha = 0.28f)
             ),
-            thumb = { _, _, _, _ ->
-                androidx.compose.foundation.Canvas(modifier = Modifier.size(12.dp)) {
+            thumb = {
+                Canvas(modifier = Modifier.size(12.dp)) {
                     drawCircle(
-                        color = controlColor,
+                        color = Color.White,
                         radius = 6.dp.toPx(),
-                        center = androidx.compose.ui.geometry.Offset(6.dp.toPx(), 6.dp.toPx())
+                        center = Offset(size.width / 2f, size.height / 2f)
                     )
                 }
             }
         )
 
         Icon(
-            androidx.compose.material.icons.filled.VolumeUp,
+            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
             contentDescription = "Volume up",
-            tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(24.dp)
+            tint = Color.White.copy(alpha = 0.7f),
+            modifier = Modifier.size(20.dp)
         )
-    }
-}
-
-@Composable
-fun PlayerQueueButton(dominantColors: DominantColors?) {
-    val controlColor = dominantColors?.vibrant
-        ?: androidx.compose.material3.MaterialTheme.colorScheme.onSurface
-
-    androidx.compose.material3.OutlinedButton(
-        onClick = { /* Show queue */ },
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 32.dp, vertical = 8.dp),
-        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-            contentColor = controlColor,
-            containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface.copy(alpha = 0.1f),
-            borderColor = controlColor.copy(alpha = 0.3f)
-        ),
-        shape = androidx.compose.material3.MaterialTheme.shapes.full
-    ) {
-        Row(
-            modifier = Modifier.padding(vertical = 12.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                androidx.compose.material.icons.filled.QueueMusic,
-                contentDescription = "Queue",
-                tint = controlColor,
-                modifier = Modifier.size(20.dp).padding(end = 8.dp)
-            )
-            Text(
-                text = "Up Next",
-                style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-                color = controlColor
-            )
-        }
     }
 }
 
@@ -883,50 +839,21 @@ data class DominantColors(
 )
 
 private fun extractDominantColors(bitmap: Bitmap): DominantColors {
-    // Use Android's Palette API equivalent logic
-    val colors = mutableListOf<Color>()
-
-    // Sample pixels from bitmap
-    val width = bitmap.width
-    val height = bitmap.height
-    val sampleSize = max(1, (width * height / 10000).toInt())
-
-    for (x in 0 until width step sampleSize) {
-        for (y in 0 until height step sampleSize) {
-            val pixel = bitmap.getPixel(x, y)
-            val color = Color(Color.red(pixel), Color.green(pixel), Color.blue(pixel), Color.alpha(pixel) / 255f)
-            colors.add(color)
-        }
-    }
-
-    // Simple clustering to find dominant colors
-    // In a real app, use Palette.from(bitmap).generate()
-    val vibrant = colors.maxByOrNull { color ->
-        val hsv = FloatArray(3)
-        android.graphics.Color.colorToHSV(color.toArgb(), hsv)
-        hsv[1] * hsv[2] // saturation * value
-    }
-
-    val muted = colors.minByOrNull { color ->
-        val hsv = FloatArray(3)
-        android.graphics.Color.colorToHSV(color.toArgb(), hsv)
-        hsv[1] // saturation
-    }
-
+    val palette = Palette.from(bitmap).generate()
     return DominantColors(
-        vibrant = vibrant,
-        darkVibrant = vibrant?.copy(alpha = 0.7f),
-        lightVibrant = vibrant?.copy(alpha = 0.3f),
-        muted = muted,
-        darkMuted = muted?.copy(alpha = 0.7f),
-        lightMuted = muted?.copy(alpha = 0.3f)
+        vibrant = palette.vibrantSwatch?.rgb?.let { Color(it) },
+        darkVibrant = palette.darkVibrantSwatch?.rgb?.let { Color(it) },
+        lightVibrant = palette.lightVibrantSwatch?.rgb?.let { Color(it) },
+        muted = palette.mutedSwatch?.rgb?.let { Color(it) },
+        darkMuted = palette.darkMutedSwatch?.rgb?.let { Color(it) },
+        lightMuted = palette.lightMutedSwatch?.rgb?.let { Color(it) }
     )
 }
 
 private fun formatTime(millis: Long): String {
-    if (millis < 0) return "0:00"
+    if (millis <= 0) return "0:00"
     val seconds = (millis / 1000).toInt()
     val minutes = seconds / 60
     val secs = seconds % 60
-    return String.format("%d:%02d", minutes, secs)
+    return String.format(java.util.Locale.US, "%d:%02d", minutes, secs)
 }

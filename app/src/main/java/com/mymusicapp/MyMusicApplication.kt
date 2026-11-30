@@ -33,11 +33,7 @@ class MyMusicApplication : Application() {
         INSTANCE = this
 
         // Initialize database
-        appDatabase = Room.databaseBuilder(
-            applicationContext,
-            AppDatabase::class.java,
-            Constants.DATABASE_NAME
-        ).build()
+        appDatabase = AppDatabase.getDatabase(this)
 
         // Initialize repository
         musicRepository = MusicRepositoryImpl(

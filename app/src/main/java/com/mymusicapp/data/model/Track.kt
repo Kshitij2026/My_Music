@@ -21,18 +21,27 @@ data class Track(
     val genre: String? = null,
     val releaseDate: String? = null,
     val lyrics: String? = null,
-    val isExplicit: Boolean = false
+    val isExplicit: Boolean = false,
+    val isDownloaded: Boolean = false,
+    val localFilePath: String? = null
 )
 
 @Serializable
 enum class TrackSource {
     ITUNES,
+    DEEZER,
     PIPED,
     INVIDIOUS,
     JIOSAAVN,
     LOCAL,
     UNKNOWN
 }
+
+@Serializable
+data class LyricLine(
+    val timestamp: Long,
+    val text: String
+)
 
 @Entity(tableName = "tracks")
 @TypeConverters(com.mymusicapp.data.model.TypeConverters::class)
@@ -54,10 +63,11 @@ data class TrackEntity(
     val isExplicit: Boolean,
     val isDownloaded: Boolean = false,
     val localFilePath: String? = null,
-    val dateAdded: Long = System.currentTimeMillis()
+    val dateAdded: Long = System.currentTimeMillis(),
+    val lastPlayedAt: Long = 0L
 ) {
     companion object {
-        fun fromTrack(track: Track, isDownloaded: Boolean = false, localFilePath: String? = null): TrackEntity {
+        fun fromTrack(track: Track, isDownloaded: Boolean = track.isDownloaded, localFilePath: String? = track.localFilePath): TrackEntity {
             return TrackEntity(
                 id = track.id,
                 title = track.title,
@@ -80,6 +90,11 @@ data class TrackEntity(
         }
 
         fun toTrack(entity: TrackEntity): Track {
+            val resolvedSource = try {
+                TrackSource.valueOf(entity.source)
+            } catch (_: IllegalArgumentException) {
+                TrackSource.UNKNOWN
+            }
             return Track(
                 id = entity.id,
                 title = entity.title,
@@ -89,13 +104,15 @@ data class TrackEntity(
                 duration = entity.duration,
                 streamUrl = entity.streamUrl,
                 downloadUrl = entity.downloadUrl,
-                source = TrackSource.valueOf(entity.source),
+                source = resolvedSource,
                 trackNumber = entity.trackNumber,
                 discNumber = entity.discNumber,
                 genre = entity.genre,
                 releaseDate = entity.releaseDate,
                 lyrics = entity.lyrics,
-                isExplicit = entity.isExplicit
+                isExplicit = entity.isExplicit,
+                isDownloaded = entity.isDownloaded,
+                localFilePath = entity.localFilePath
             )
         }
     }
@@ -110,7 +127,13 @@ data class PlaylistEntity(
     val trackIds: String = "", // Comma-separated track IDs
     val dateCreated: Long = System.currentTimeMillis(),
     val dateModified: Long = System.currentTimeMillis()
-)
+) {
+    val trackIdList: List<String>
+        get() = trackIds.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+    val trackCount: Int
+        get() = trackIdList.size
+}
 
 @Entity(tableName = "favorites")
 data class FavoriteEntity(

@@ -1,12 +1,13 @@
 package com.mymusicapp.data.api
 
+import com.google.gson.annotations.SerializedName
 import kotlinx.serialization.Serializable
 
 // iTunes Search API Models
 @Serializable
 data class ITunesSearchResponse(
-    val resultCount: Int,
-    val results: List<ITunesTrack>
+    val resultCount: Int = 0,
+    val results: List<ITunesTrack> = emptyList()
 )
 
 @Serializable
@@ -14,10 +15,10 @@ data class ITunesTrack(
     val trackId: Long,
     val trackName: String,
     val artistName: String,
-    val collectionName: String,
-    val artworkUrl100: String,
+    val collectionName: String? = null,
+    val artworkUrl100: String? = null,
     val artworkUrl600: String? = null,
-    val trackTimeMillis: Long,
+    val trackTimeMillis: Long? = null,
     val trackNumber: Int? = null,
     val discNumber: Int? = null,
     val primaryGenreName: String? = null,
@@ -28,34 +29,63 @@ data class ITunesTrack(
     val artistId: Long? = null
 )
 
+// Deezer Public API Models
+@Serializable
+data class DeezerSearchResponse(
+    val data: List<DeezerTrack>? = null
+)
+
+@Serializable
+data class DeezerTrack(
+    val id: Long,
+    val title: String,
+    val duration: Int = 0,
+    val preview: String? = null,
+    @SerializedName("explicit_lyrics")
+    val explicitLyrics: Boolean = false,
+    val artist: DeezerArtist? = null,
+    val album: DeezerAlbum? = null
+)
+
+@Serializable
+data class DeezerArtist(
+    val id: Long? = null,
+    val name: String = ""
+)
+
+@Serializable
+data class DeezerAlbum(
+    val id: Long? = null,
+    val title: String? = null,
+    @SerializedName("cover_medium")
+    val coverMedium: String? = null,
+    @SerializedName("cover_big")
+    val coverBig: String? = null,
+    @SerializedName("cover_xl")
+    val coverXl: String? = null
+)
+
 // Piped API Models
 @Serializable
 data class PipedSearchResponse(
-    val items: List<PipedVideo>,
+    val items: List<PipedVideo> = emptyList(),
     val nextpage: String? = null
 )
 
 @Serializable
 data class PipedVideo(
-    val url: String,
-    val title: String,
-    val channelName: String,
-    val channelUrl: String,
-    val duration: Int,
-    val thumbnail: List<PipedThumbnail>? = null,
-    val viewCount: Long? = null,
-    val uploaded: String? = null,
-    val uploader: String? = null,
+    val url: String = "",
+    val title: String = "",
+    val uploaderName: String? = null,
+    val channelName: String? = null,
+    val channelUrl: String? = null,
+    val duration: Long = 0,
+    val thumbnail: String? = null,
+    val views: Long? = null,
+    val uploadedDate: String? = null,
     val uploaderUrl: String? = null,
-    val description: String? = null,
-    val live: Boolean? = false
-)
-
-@Serializable
-data class PipedThumbnail(
-    val url: String,
-    val width: Int,
-    val height: Int
+    val shortDescription: String? = null,
+    val isShort: Boolean? = false
 )
 
 @Serializable
@@ -67,19 +97,20 @@ data class PipedStreamResponse(
 
 @Serializable
 data class PipedAudioStream(
-    val url: String,
-    val mimeType: String,
-    val bitrate: Int,
-    val quality: String,
-    val codec: String? = null
+    val url: String? = null,
+    val mimeType: String? = null,
+    val bitrate: Int = 0,
+    val quality: String? = null,
+    val codec: String? = null,
+    val audioOnly: Boolean? = true
 )
 
 @Serializable
 data class PipedVideoStream(
-    val url: String,
-    val mimeType: String,
-    val quality: String,
-    val bitrate: Int,
+    val url: String? = null,
+    val mimeType: String? = null,
+    val quality: String? = null,
+    val bitrate: Int = 0,
     val codec: String? = null,
     val fps: Int? = null,
     val width: Int? = null,
@@ -88,10 +119,10 @@ data class PipedVideoStream(
 
 @Serializable
 data class PipedAdaptiveFormat(
-    val url: String,
-    val mimeType: String,
-    val bitrate: Int,
-    val quality: String,
+    val url: String? = null,
+    val mimeType: String? = null,
+    val bitrate: Int = 0,
+    val quality: String? = null,
     val codec: String? = null,
     val initRange: PipedInitRange? = null,
     val indexRange: PipedIndexRange? = null
@@ -99,36 +130,33 @@ data class PipedAdaptiveFormat(
 
 @Serializable
 data class PipedInitRange(val start: String, val end: String)
+
 @Serializable
 data class PipedIndexRange(val start: String, val end: String)
 
 // Invidious API Models
 @Serializable
-data class InvidiousSearchResponse(
-    val results: List<InvidiousVideo>
-)
-
-@Serializable
 data class InvidiousVideo(
-    val videoId: String,
-    val title: String,
-    val author: String,
-    val authorId: String,
-    val authorUrl: String,
-    val lengthSeconds: Int,
+    val videoId: String = "",
+    val title: String = "",
+    val author: String? = null,
+    val authorId: String? = null,
+    val authorUrl: String? = null,
+    val lengthSeconds: Int = 0,
     val viewCount: Long? = null,
-    val published: Int? = null,
+    val published: Long? = null,
     val publishedText: String? = null,
     val description: String? = null,
+    val videoThumbnails: List<InvidiousThumbnail>? = null,
     val thumbnails: List<InvidiousThumbnail>? = null,
-    val isLive: Boolean? = false
+    val liveNow: Boolean? = false
 )
 
 @Serializable
 data class InvidiousThumbnail(
-    val url: String,
-    val width: Int,
-    val height: Int
+    val url: String = "",
+    val width: Int = 0,
+    val height: Int = 0
 )
 
 @Serializable
@@ -139,34 +167,28 @@ data class InvidiousStreamResponse(
 
 @Serializable
 data class InvidiousAdaptiveFormat(
-    val url: String,
-    val mimeType: String,
-    val bitrate: Int,
-    val quality: String,
-    val codec: String? = null,
-    val initRange: InvidiousInitRange? = null,
-    val indexRange: InvidiousIndexRange? = null
+    val url: String? = null,
+    val type: String? = null,
+    val mimeType: String? = null,
+    val bitrate: String? = null,
+    val quality: String? = null
 )
 
 @Serializable
 data class InvidiousFormatStream(
-    val url: String,
-    val mimeType: String,
-    val quality: String,
-    val bitrate: Int? = null
+    val url: String? = null,
+    val type: String? = null,
+    val mimeType: String? = null,
+    val quality: String? = null,
+    val bitrate: String? = null
 )
-
-@Serializable
-data class InvidiousInitRange(val start: String, val end: String)
-@Serializable
-data class InvidiousIndexRange(val start: String, val end: String)
 
 // LRCLib Lyrics API Models
 @Serializable
 data class LyricsResponse(
-    val id: String,
-    val trackName: String,
-    val artistName: String,
+    val id: Long? = null,
+    val trackName: String? = null,
+    val artistName: String? = null,
     val albumName: String? = null,
     val duration: Double? = null,
     val instrumental: Boolean? = false,
@@ -174,9 +196,11 @@ data class LyricsResponse(
     val syncedLyrics: String? = null
 )
 
-// JioSaavn API Models (simplified)
+// JioSaavn API Models
 @Serializable
 data class JioSaavnSearchResponse(
+    val success: Boolean? = null,
+    val data: JioSaavnSongs? = null,
     val results: JioSaavnResults? = null
 )
 
@@ -187,14 +211,17 @@ data class JioSaavnResults(
 
 @Serializable
 data class JioSaavnSongs(
+    val results: List<JioSaavnSong>? = null,
     val data: List<JioSaavnSong>? = null
 )
 
 @Serializable
 data class JioSaavnSong(
-    val id: String,
-    val name: String,
-    val primaryArtists: String,
+    val id: String = "",
+    val name: String? = null,
+    val title: String? = null,
+    val primaryArtists: String? = null,
+    val artists: JioSaavnArtists? = null,
     val album: JioSaavnAlbum? = null,
     val duration: Int? = null,
     val image: List<JioSaavnImage>? = null,
@@ -204,20 +231,33 @@ data class JioSaavnSong(
 )
 
 @Serializable
+data class JioSaavnArtists(
+    val primary: List<JioSaavnArtistItem>? = null
+)
+
+@Serializable
+data class JioSaavnArtistItem(
+    val id: String? = null,
+    val name: String? = null
+)
+
+@Serializable
 data class JioSaavnAlbum(
-    val id: String,
-    val name: String,
+    val id: String? = null,
+    val name: String? = null,
     val url: String? = null
 )
 
 @Serializable
 data class JioSaavnImage(
-    val quality: String,
-    val url: String
+    val quality: String? = null,
+    val url: String? = null,
+    val link: String? = null
 )
 
 @Serializable
 data class JioSaavnDownloadUrl(
-    val quality: String,
-    val url: String
+    val quality: String? = null,
+    val url: String? = null,
+    val link: String? = null
 )

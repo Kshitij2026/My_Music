@@ -1,73 +1,98 @@
 package com.mymusicapp.ui.main
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsStateWithLifecycle
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.mymusicapp.ui.components.CommonComponents.BrowseCategorySection
-import com.mymusicapp.ui.components.CommonComponents.BrowseHeader
-import com.mymusicapp.ui.components.CommonComponents.CategoryCard
-import com.mymusicapp.ui.player.MediaPlaybackService
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mymusicapp.ui.components.BrowseCategorySection
+import com.mymusicapp.ui.components.BrowseHeader
+import com.mymusicapp.ui.components.CategoryCard
 import com.mymusicapp.ui.player.PlayerViewModel
+
+private val categoryAccentColors = listOf(
+    Color(0xFFFA243C),
+    Color(0xFF5E5CE6),
+    Color(0xFFFF9F0A),
+    Color(0xFF30D158),
+    Color(0xFFBF5AF2),
+    Color(0xFF0A84FF),
+    Color(0xFFFF375F),
+    Color(0xFF64D2FF)
+)
 
 @Composable
 fun BrowseScreen(
-    viewModel: MainViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
-    playerViewModel: PlayerViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
-    onTabSelected: () -> Unit
+    viewModel: MainViewModel,
+    playerViewModel: PlayerViewModel,
+    onCategorySelected: (String) -> Unit = {}
 ) {
-    val categories = viewModel.browseCategories.collectAsStateWithLifecycle()
-    val currentTrack = playerViewModel.currentTrack.collectAsStateWithLifecycle()
-    val playbackState = playerViewModel.playbackState.collectAsStateWithLifecycle()
-    val isPlaying = playbackState.value == com.mymusicapp.ui.player.MediaPlaybackService.PlaybackState.PLAYING
+    val categories by viewModel.browseCategories.collectAsStateWithLifecycle()
+    val categoryTracks by viewModel.categoryTracks.collectAsStateWithLifecycle()
 
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = 120.dp)
+    Column(modifier = Modifier.fillMaxSize()) {
+        BrowseHeader()
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // Header
-            BrowseHeader()
-
-            // Categories Grid
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 24.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp)
-            ) {
-                items(categories.value) { category ->
-                    BrowseCategorySection(category = category, playerViewModel = playerViewModel)
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    categories.chunked(2).forEachIndexed { rowIdx, pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            pair.forEachIndexed { colIdx, category ->
+                                val color = categoryAccentColors[(rowIdx * 2 + colIdx) % categoryAccentColors.size]
+                                CategoryCard(
+                                    title = category.title,
+                                    subtitle = category.subtitle,
+                                    accentColor = color,
+                                    onClick = { onCategorySelected(category.query) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (pair.size == 1) {
+                                androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
                 }
             }
-        }
 
-        // Mini Player
-        if (currentTrack.value != null) {
-            MiniPlayer(
-                track = currentTrack.value!!,
-                isPlaying = isPlaying,
-                onPlayPauseClick = { playerViewModel.playPause() },
-                onNextClick = { playerViewModel.playNext() },
-                onExpandClick = { /* Navigate to full player */ }
-            )
+            items(categories, key = { it.id }) { category ->
+                LaunchedEffect(category.id) {
+                    viewModel.loadCategoryTracks(category)
+                }
+                val tracks = categoryTracks[category.id].orEmpty()
+                if (tracks.isNotEmpty()) {
+                    BrowseCategorySection(
+                        category = category,
+                        tracks = tracks,
+                        playerViewModel = playerViewModel,
+                        onCategoryClick = { onCategorySelected(category.query) }
+                    )
+                }
+            }
         }
     }
 }

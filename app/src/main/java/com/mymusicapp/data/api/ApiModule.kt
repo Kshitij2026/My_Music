@@ -10,14 +10,14 @@ import java.util.concurrent.TimeUnit
 object ApiModule {
 
     private val loggingInterceptor = HttpLoggingInterceptor().apply {
-        level = HttpLoggingInterceptor.Level.BODY
+        level = HttpLoggingInterceptor.Level.BASIC
     }
 
     private val okHttpClient = OkHttpClient.Builder()
         .addInterceptor(loggingInterceptor)
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -32,6 +32,10 @@ object ApiModule {
     // iTunes API
     val iTunesApi: ITunesApiService = createRetrofit(Constants.ITUNES_BASE_URL)
         .create(ITunesApiService::class.java)
+
+    // Deezer API
+    val deezerApi: DeezerApiService = createRetrofit(Constants.DEEZER_BASE_URL)
+        .create(DeezerApiService::class.java)
 
     // LRCLib API
     val lrclibApi: LRCLibApiService = createRetrofit(Constants.LRCLIB_BASE_URL)

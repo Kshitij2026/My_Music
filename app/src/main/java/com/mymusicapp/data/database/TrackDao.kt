@@ -48,6 +48,12 @@ interface TrackDao {
 
     @Query("UPDATE tracks SET isDownloaded = :isDownloaded, localFilePath = :localFilePath WHERE id = :trackId")
     suspend fun updateDownloadStatus(trackId: String, isDownloaded: Boolean, localFilePath: String?): Int
+
+    @Query("SELECT * FROM tracks WHERE lastPlayedAt > 0 ORDER BY lastPlayedAt DESC LIMIT :limit")
+    fun getRecentlyPlayedTracks(limit: Int = 20): Flow<List<TrackEntity>>
+
+    @Query("UPDATE tracks SET lastPlayedAt = :timestamp WHERE id = :trackId")
+    suspend fun updateLastPlayedAt(trackId: String, timestamp: Long): Int
 }
 
 @Dao
@@ -109,7 +115,7 @@ interface FavoriteDao {
     @Query("SELECT * FROM favorites ORDER BY dateAdded DESC")
     fun getAllFavorites(): Flow<List<FavoriteEntity>>
 
-    @Query("SELECT f.*, t.* FROM favorites f JOIN tracks t ON f.trackId = t.id ORDER BY f.dateAdded DESC")
+    @Query("SELECT t.* FROM favorites f INNER JOIN tracks t ON f.trackId = t.id ORDER BY f.dateAdded DESC")
     fun getFavoriteTracks(): Flow<List<TrackEntity>>
 }
 

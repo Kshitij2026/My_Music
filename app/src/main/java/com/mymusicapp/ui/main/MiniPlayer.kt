@@ -1,161 +1,133 @@
 package com.mymusicapp.ui.main
 
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.mymusicapp.R
 import com.mymusicapp.data.model.Track
-import com.mymusicapp.ui.player.MediaPlaybackService
-import com.mymusicapp.ui.player.PlayerViewModel
-import coil3.compose.AsyncImage
-import kotlinx.coroutines.launch
+import com.mymusicapp.ui.components.TrackArtwork
 
 @Composable
 fun MiniPlayer(
     track: Track,
     isPlaying: Boolean,
+    isBuffering: Boolean = false,
     onPlayPauseClick: () -> Unit,
     onNextClick: () -> Unit,
-    onExpandClick: () -> Unit
+    onExpandClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val colors = androidx.compose.material3.MaterialTheme.colorScheme
+    val colors = MaterialTheme.colorScheme
 
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .height(72.dp)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 8.dp),
-        colors = androidx.compose.material3.CardDefaults.cardColors(
-            containerColor = colors.surfaceContainerHighest
+            .height(64.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = colors.surfaceContainerHigh
         ),
-        shape = androidx.compose.material3.MaterialTheme.shapes.medium
+        shape = RoundedCornerShape(14.dp)
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
                 .clickable { onExpandClick() }
-                .padding(horizontal = 12.dp),
-            contentAlignment = Alignment.Center
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Track Info
-                Row(
+                TrackArtwork(
+                    artworkUrl = track.artworkUrl,
+                    contentDescription = track.title,
+                    modifier = Modifier.size(44.dp),
+                    shape = RoundedCornerShape(8.dp)
+                )
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(
                     modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    // Artwork
-                    AsyncImage(
-                        model = track.artworkUrl,
-                        contentDescription = track.title,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(androidx.compose.material3.MaterialTheme.shapes.small)
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    Text(
+                        text = track.artist,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
 
-                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(12.dp))
-
-                    // Title & Artist
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = track.title,
-                            style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = androidx.compose.ui.text.TextOverflow.Ellipsis
+            Row(
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier.size(40.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isBuffering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.primary
                         )
-                        Text(
-                            text = track.artist,
-                            style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = androidx.compose.ui.text.TextOverflow.Ellipsis
-                        )
+                    } else {
+                        IconButton(onClick = onPlayPauseClick) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = colors.onSurface,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
                     }
                 }
 
-                // Playback Controls
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Previous (disabled in mini player)
-                    IconButton(onClick = { /* playerViewModel.playPrevious() */ }) {
-                        Icon(
-                            androidx.compose.material.icons.filled.SkipPrevious,
-                            contentDescription = "Previous",
-                            tint = colors.onSurface,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-
-                    // Play/Pause
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clickable { onPlayPauseClick() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            if (isPlaying) {
-                                androidx.compose.material.icons.filled.Pause
-                            } else {
-                                androidx.compose.material.icons.filled.PlayArrow
-                            },
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = colors.primary,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-
-                    // Next
-                    IconButton(onClick = onNextClick) {
-                        Icon(
-                            androidx.compose.material.icons.filled.SkipNext,
-                            contentDescription = "Next",
-                            tint = colors.onSurface,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-
-                    // Expand/Collapse
-                    IconButton(onClick = onExpandClick) {
-                        Icon(
-                            androidx.compose.material.icons.filled.Fullscreen,
-                            contentDescription = "Expand player",
-                            tint = colors.onSurfaceVariant,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
+                IconButton(onClick = onNextClick) {
+                    Icon(
+                        imageVector = Icons.Filled.SkipNext,
+                        contentDescription = "Next",
+                        tint = colors.onSurface,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
             }
         }

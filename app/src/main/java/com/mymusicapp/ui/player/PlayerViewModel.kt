@@ -1,20 +1,26 @@
 package com.mymusicapp.ui.player
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.Player
+import com.mymusicapp.data.model.LyricLine
 import com.mymusicapp.data.model.Track
 import com.mymusicapp.data.repository.MusicRepository
+import com.mymusicapp.data.repository.Result
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 class PlayerViewModel(
-    private val repository: MusicRepository,
-    private val playbackService: MediaPlaybackService
+    private val repository: MusicRepository
 ) : ViewModel() {
 
-    // Current playback state
+    private var playbackService: MediaPlaybackService? = null
+
     private val _playbackState = MutableStateFlow(MediaPlaybackService.PlaybackState.IDLE)
     val playbackState: StateFlow<MediaPlaybackService.PlaybackState> = _playbackState
 
@@ -30,8 +36,8 @@ class PlayerViewModel(
     private val _currentPosition = MutableStateFlow(0L)
     val currentPosition: StateFlow<Long> = _currentPosition
 
-    private val _duration = MutableStateFlow(0L)
-    val duration: StateFlow<Long> = _duration
+    private val _totalDuration = MutableStateFlow(0L)
+    val totalDuration: StateFlow<Long> = _totalDuration
 
     private val _shuffleMode = MutableStateFlow(false)
     val shuffleMode: StateFlow<Boolean> = _shuffleMode
@@ -39,8 +45,8 @@ class PlayerViewModel(
     private val _repeatMode = MutableStateFlow(Player.REPEAT_MODE_OFF)
     val repeatMode: StateFlow<Int> = _repeatMode
 
-    private val _lyrics = MutableStateFlow<String?>(null)
-    val lyrics: StateFlow<String?> = _lyrics
+    private val _lyrics = MutableStateFlow<List<LyricLine>>(emptyList())
+    val lyrics: StateFlow<List<LyricLine>> = _lyrics
 
     private val _isLoadingLyrics = MutableStateFlow(false)
     val isLoadingLyrics: StateFlow<Boolean> = _isLoadingLyrics
@@ -48,62 +54,86 @@ class PlayerViewModel(
     private val _volume = MutableStateFlow(1.0f)
     val volume: StateFlow<Float> = _volume
 
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage
+
+    private var pendingPlayRequest: Triple<Track, List<Track>, Int>? = null
+
     init {
-        observePlayback()
+        viewModelScope.launch {
+            while (true) {
+                playbackService?.let { service ->
+                    _currentPosition.value = service.getCurrentPosition()
+                    _totalDuration.value = service.getDuration()
+                }
+                delay(500)
+            }
+        }
     }
 
-    private fun observePlayback() {
-        playbackService.setPlaybackStateListener { state ->
+    fun attachService(service: MediaPlaybackService) {
+        playbackService = service
+
+        service.setPlaybackStateListener { state ->
             _playbackState.value = state
         }
 
-        playbackService.setCurrentTrackListener { track ->
+        service.setCurrentTrackListener { track ->
+            val previousId = _currentTrack.value?.id
             _currentTrack.value = track
-            track?.let { loadLyrics(it) }
+            if (track != null && track.id != previousId) {
+                loadLyrics(track)
+            }
         }
 
-        playbackService.setQueueListener { queue, index ->
+        service.setQueueListener { queue, index ->
             _queue.value = queue
             _currentQueueIndex.value = index
         }
 
-        // Update position periodically
-        viewModelScope.launch {
-            while (true) {
-                _currentPosition.value = playbackService.getCurrentPosition()
-                _duration.value = playbackService.getDuration()
-                kotlinx.coroutines.delay(500)
-            }
+        service.setErrorListener { message ->
+            _errorMessage.value = message
         }
 
-        _shuffleMode.value = playbackService.getShuffleMode()
-        _repeatMode.value = playbackService.getRepeatMode()
+        _shuffleMode.value = service.getShuffleMode()
+        _repeatMode.value = service.getRepeatMode()
+        service.setVolume(_volume.value)
+
+        pendingPlayRequest?.let { (track, queue, index) ->
+            pendingPlayRequest = null
+            service.playTrack(track, queue, index)
+        }
+    }
+
+    fun detachService() {
+        playbackService = null
     }
 
     fun playPause() {
-        playbackService.playPause()
+        playbackService?.playPause()
     }
 
     fun playNext() {
-        playbackService.playNext()
+        playbackService?.playNext()
     }
 
     fun playPrevious() {
-        playbackService.playPrevious()
+        playbackService?.playPrevious()
     }
 
     fun seekTo(position: Long) {
-        playbackService.seekTo(position)
+        _currentPosition.value = position
+        playbackService?.seekTo(position)
     }
 
     fun setShuffleMode(enabled: Boolean) {
-        playbackService.setShuffleMode(enabled)
         _shuffleMode.value = enabled
+        playbackService?.setShuffleMode(enabled)
     }
 
     fun setRepeatMode(mode: Int) {
-        playbackService.setRepeatMode(mode)
         _repeatMode.value = mode
+        playbackService?.setRepeatMode(mode)
     }
 
     fun toggleShuffle() {
@@ -122,71 +152,96 @@ class PlayerViewModel(
     }
 
     fun setVolume(volume: Float) {
-        _volume.value = volume.coerceIn(0f, 1f)
-        playbackService.exoPlayer?.volume = _volume.value
+        val clamped = volume.coerceIn(0f, 1f)
+        _volume.value = clamped
+        playbackService?.setVolume(clamped)
     }
 
     fun addToQueue(track: Track) {
-        playbackService.addToQueue(track)
+        playbackService?.addToQueue(track)
     }
 
     fun removeFromQueue(index: Int) {
-        playbackService.removeFromQueue(index)
+        playbackService?.removeFromQueue(index)
     }
 
     fun clearQueue() {
-        playbackService.clearQueue()
+        playbackService?.clearQueue()
     }
 
     fun playTrack(track: Track, queue: List<Track> = emptyList(), index: Int = 0) {
-        playbackService.playTrack(track, queue, index)
+        val service = playbackService
+        if (service != null) {
+            service.playTrack(track, queue, index)
+        } else {
+            pendingPlayRequest = Triple(track, queue, index)
+            _currentTrack.value = track
+            _queue.value = if (queue.isNotEmpty()) queue else listOf(track)
+            _currentQueueIndex.value = index
+            loadLyrics(track)
+        }
+    }
+
+    fun isFavorite(trackId: String): Flow<Boolean> {
+        return if (trackId.isBlank()) flowOf(false) else repository.isFavorite(trackId)
+    }
+
+    fun toggleFavorite(track: Track) {
+        viewModelScope.launch {
+            repository.toggleFavorite(track)
+        }
+    }
+
+    fun downloadTrack(track: Track) {
+        viewModelScope.launch {
+            repository.startDownload(track)
+        }
+    }
+
+    fun clearError() {
+        _errorMessage.value = null
     }
 
     private fun loadLyrics(track: Track) {
         _isLoadingLyrics.value = true
-        _lyrics.value = null
+        _lyrics.value = emptyList()
 
         viewModelScope.launch {
             val result = repository.getLyrics(track)
             _isLoadingLyrics.value = false
-            when (result) {
-                is com.mymusicapp.data.repository.Result.Success -> {
-                    _lyrics.value = result.data
-                }
-                is com.mymusicapp.data.repository.Result.Failure -> {
-                    _lyrics.value = null
-                }
+            _lyrics.value = when (result) {
+                is Result.Success -> result.value
+                is Result.Failure -> emptyList()
             }
         }
     }
 
     fun getProgress(): Float {
-        return if (_duration.value > 0) {
-            _currentPosition.value.toFloat() / _duration.value.toFloat()
+        return if (_totalDuration.value > 0) {
+            (_currentPosition.value.toFloat() / _totalDuration.value.toFloat()).coerceIn(0f, 1f)
         } else 0f
     }
 
-    fun getFormattedCurrentPosition(): String {
-        return formatTime(_currentPosition.value)
-    }
-
-    fun getFormattedDuration(): String {
-        return formatTime(_duration.value)
-    }
-
-    fun getFormattedRemaining(): String {
-        val remaining = _duration.value - _currentPosition.value
-        return "-${formatTime(remaining)}"
-    }
+    fun getFormattedCurrentPosition(): String = formatTime(_currentPosition.value)
+    fun getFormattedDuration(): String = formatTime(_totalDuration.value)
 
     private fun formatTime(millis: Long): String {
-        val seconds = (millis / 1000).toInt()
+        val safeMillis = millis.coerceAtLeast(0L)
+        val seconds = (safeMillis / 1000).toInt()
         val minutes = seconds / 60
         val secs = seconds % 60
-        return String.format("%d:%02d", minutes, secs)
+        return String.format(java.util.Locale.US, "%d:%02d", minutes, secs)
     }
+}
 
-    override fun onCleared() {
-        super.onCleared()
+class PlayerViewModelFactory(
+    private val repository: MusicRepository
+) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        if (modelClass.isAssignableFrom(PlayerViewModel::class.java)) {
+            return PlayerViewModel(repository) as T
+        }
+        throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }
 }

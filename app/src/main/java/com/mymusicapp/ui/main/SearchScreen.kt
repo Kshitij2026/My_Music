@@ -1,106 +1,128 @@
 package com.mymusicapp.ui.main
 
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Card
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MusicOff
+import androidx.compose.material.icons.filled.NorthEast
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.mymusicapp.R
-import com.mymusicapp.ui.player.MediaPlaybackService
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mymusicapp.data.model.Track
+import com.mymusicapp.ui.components.TrackArtwork
 import com.mymusicapp.ui.player.PlayerViewModel
-import coil3.compose.AsyncImage
-import kotlinx.coroutines.launch
 
 @Composable
 fun SearchScreen(
-    viewModel: MainViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
-    playerViewModel: PlayerViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
-    onTabSelected: () -> Unit
+    viewModel: MainViewModel,
+    playerViewModel: PlayerViewModel
 ) {
-    val searchQuery = viewModel.searchQuery.collectAsStateWithLifecycle()
-    val searchResults = viewModel.searchResults.collectAsStateWithLifecycle()
-    val isSearching = viewModel.isSearching.collectAsStateWithLifecycle()
-    val searchError = viewModel.searchError.collectAsStateWithLifecycle()
-    val currentTrack = playerViewModel.currentTrack.collectAsStateWithLifecycle()
-    val playbackState = playerViewModel.playbackState.collectAsStateWithLifecycle()
-    val isPlaying = playbackState.value == MediaPlaybackService.PlaybackState.PLAYING
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+    val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
+    val searchError by viewModel.searchError.collectAsStateWithLifecycle()
+    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val favoriteTracks by viewModel.favoriteTracks.collectAsStateWithLifecycle()
+    val favoriteIds = remember(favoriteTracks) { favoriteTracks.map { it.id }.toSet() }
+    val keyboardController = LocalSoftwareKeyboardController.current
 
-    var queryText by mutableStateOf("")
-    val focusRequester = androidx.compose.ui.focus.FocusRequester()
+    Column(modifier = Modifier.fillMaxSize()) {
+        Text(
+            text = "Search",
+            style = MaterialTheme.typography.displaySmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+        )
 
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = 120.dp)
-        ) {
-            // Search Bar
-            SearchBar(
-                queryText = queryText,
-                onQueryChange = { queryText = it },
-                onSearchClick = { viewModel.search(queryText) },
-                focusRequester = focusRequester,
-                isSearching = isSearching.value
-            )
-
-            // Search Results or Empty State
-            if (queryText.isNotBlank()) {
-                if (isSearching.value) {
-                    SearchLoading()
-                } else if (searchError.value != null) {
-                    SearchError(error = searchError.value!!, onRetry = { viewModel.search(queryText) })
-                } else if (searchResults.value.isEmpty()) {
-                    SearchEmptyState()
-                } else {
-                    SearchResultsList(
-                        tracks = searchResults.value,
-                        playerViewModel = playerViewModel
-                    )
-                }
-            } else {
-                SearchSuggestions()
+        SearchBar(
+            queryText = searchQuery,
+            onQueryChange = { viewModel.updateSearchQuery(it) },
+            onSearchClick = {
+                keyboardController?.hide()
+                viewModel.search(searchQuery)
             }
-        }
+        )
 
-        // Mini Player
-        if (currentTrack.value != null) {
-            MiniPlayer(
-                track = currentTrack.value!!,
-                isPlaying = isPlaying,
-                onPlayPauseClick = { playerViewModel.playPause() },
-                onNextClick = { playerViewModel.playNext() },
-                onExpandClick = { /* Navigate to full player */ }
-            )
+        when {
+            searchQuery.isNotBlank() && isSearching -> SearchLoading()
+            searchQuery.isNotBlank() && searchError != null -> {
+                SearchError(
+                    error = searchError!!,
+                    onRetry = { viewModel.search(searchQuery) }
+                )
+            }
+            searchQuery.isNotBlank() && searchResults.isEmpty() -> SearchEmptyState()
+            searchQuery.isNotBlank() -> {
+                SearchResultsList(
+                    tracks = searchResults,
+                    favoriteIds = favoriteIds,
+                    playerViewModel = playerViewModel,
+                    onToggleFavorite = { viewModel.toggleFavorite(it) },
+                    onDownload = { viewModel.downloadTrack(it) }
+                )
+            }
+            else -> {
+                SearchSuggestions(
+                    recentSearches = recentSearches,
+                    onQuerySelected = { query ->
+                        keyboardController?.hide()
+                        viewModel.search(query)
+                    },
+                    onClearRecent = { viewModel.clearRecentSearches() }
+                )
+            }
         }
     }
 }
@@ -109,51 +131,45 @@ fun SearchScreen(
 fun SearchBar(
     queryText: String,
     onQueryChange: (String) -> Unit,
-    onSearchClick: () -> Unit,
-    focusRequester: androidx.compose.ui.focus.FocusRequester,
-    isSearching: Boolean
+    onSearchClick: () -> Unit
 ) {
-    val colors = androidx.compose.material3.MaterialTheme.colorScheme
+    val colors = MaterialTheme.colorScheme
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp)
-            .height(56.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        androidx.compose.material3.TextField(
+        TextField(
             value = queryText,
             onValueChange = onQueryChange,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(end = 8.dp),
-            placeholder = { Text("Search songs, artists, albums") },
-            leadingIcon = { Icon(androidx.compose.material.icons.filled.Search, contentDescription = "Search") },
+            modifier = Modifier.weight(1f),
+            placeholder = { Text("Songs, artists, albums & more") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search") },
             trailingIcon = {
                 if (queryText.isNotBlank()) {
                     IconButton(onClick = { onQueryChange("") }) {
-                        Icon(androidx.compose.material.icons.filled.Close, contentDescription = "Clear")
+                        Icon(Icons.Filled.Close, contentDescription = "Clear")
                     }
                 }
             },
             singleLine = true,
-            keyboardOptions = androidx.compose.ui.text.input.KeyboardOptions(
-                imeAction = androidx.compose.ui.text.input.ImeAction.Search
-            ),
-            keyboardActions = androidx.compose.ui.text.input.KeyboardActions(
-                onSearch = onSearchClick
-            ),
-            colors = androidx.compose.material3.TextFieldDefaults.textFieldColors(
-                containerColor = colors.surfaceContainerHighest,
-                focusedContainerColor = colors.surfaceContainerHighest,
-                unfocusedContainerColor = colors.surfaceContainerHighest
+            shape = RoundedCornerShape(12.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSearchClick() }),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = colors.surfaceContainerHigh,
+                unfocusedContainerColor = colors.surfaceContainerHigh,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent
             )
         )
 
         if (queryText.isNotBlank()) {
-            androidx.compose.material3.TextButton(onClick = onSearchClick) {
-                Text("Search", style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
+            Spacer(modifier = Modifier.width(8.dp))
+            TextButton(onClick = onSearchClick) {
+                Text("Search", style = MaterialTheme.typography.labelLarge)
             }
         }
     }
@@ -166,15 +182,15 @@ fun SearchLoading() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        androidx.compose.material3.CircularProgressIndicator(
-            modifier = Modifier.size(48.dp),
-            color = androidx.compose.material3.MaterialTheme.colorScheme.primary
+        CircularProgressIndicator(
+            modifier = Modifier.size(44.dp),
+            color = MaterialTheme.colorScheme.primary
         )
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 16.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "Searching...",
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+            text = "Searching across sources...",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -187,21 +203,21 @@ fun SearchError(error: String, onRetry: () -> Unit) {
         verticalArrangement = Arrangement.Center
     ) {
         Icon(
-            androidx.compose.material.icons.filled.ErrorOutline,
+            Icons.Filled.ErrorOutline,
             contentDescription = "Error",
             modifier = Modifier.size(48.dp),
-            tint = androidx.compose.material3.MaterialTheme.colorScheme.error
+            tint = MaterialTheme.colorScheme.error
         )
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "Error: $error",
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.TextAlign.Center,
+            text = error,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 32.dp)
         )
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 16.dp))
-        androidx.compose.material3.FilledButton(onClick = onRetry) {
+        Spacer(modifier = Modifier.height(16.dp))
+        Button(onClick = onRetry) {
             Text("Retry")
         }
     }
@@ -215,42 +231,47 @@ fun SearchEmptyState() {
         verticalArrangement = Arrangement.Center
     ) {
         Icon(
-            androidx.compose.material.icons.filled.MusicOff,
+            Icons.Filled.MusicOff,
             contentDescription = "No results",
-            modifier = Modifier.size(64.dp),
-            tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            modifier = Modifier.size(56.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
         )
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         Text(
             text = "No results found",
-            style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
-            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Try a different search term",
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+            text = "Try a different song, artist, or album",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
         )
     }
 }
 
 @Composable
 fun SearchResultsList(
-    tracks: List<com.mymusicapp.data.model.Track>,
-    playerViewModel: PlayerViewModel
+    tracks: List<Track>,
+    favoriteIds: Set<String>,
+    playerViewModel: PlayerViewModel,
+    onToggleFavorite: (Track) -> Unit,
+    onDownload: (Track) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp, 8.dp, 16.dp, 24.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        items(tracks) { track ->
+        itemsIndexed(tracks, key = { index, track -> "${track.id}_$index" }) { index, track ->
             SearchResultItem(
                 track = track,
-                onClick = { playerViewModel.playTrack(track, tracks, tracks.indexOf(track)) },
-                onPlayClick = { playerViewModel.playTrack(track, tracks, tracks.indexOf(track)) },
-                onAddToQueueClick = { playerViewModel.addToQueue(track) }
+                isFavorite = favoriteIds.contains(track.id),
+                onClick = { playerViewModel.playTrack(track, tracks, index) },
+                onAddToQueueClick = { playerViewModel.addToQueue(track) },
+                onToggleFavorite = { onToggleFavorite(track) },
+                onDownloadClick = { onDownload(track) }
             )
         }
     }
@@ -258,206 +279,221 @@ fun SearchResultsList(
 
 @Composable
 fun SearchResultItem(
-    track: com.mymusicapp.data.model.Track,
+    track: Track,
+    isFavorite: Boolean,
     onClick: () -> Unit,
-    onPlayClick: () -> Unit,
-    onAddToQueueClick: () -> Unit
+    onAddToQueueClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onDownloadClick: () -> Unit
 ) {
-    val colors = androidx.compose.material3.MaterialTheme.colorScheme
+    val colors = MaterialTheme.colorScheme
+    var menuExpanded by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .fillMaxHeight()
             .clickable { onClick() }
-            .padding(vertical = 12.dp, horizontal = 4.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Artwork
-        AsyncImage(
-            model = track.artworkUrl,
+        TrackArtwork(
+            artworkUrl = track.artworkUrl,
             contentDescription = track.title,
-            modifier = Modifier
-                .size(56.dp)
-                .clip(androidx.compose.material3.MaterialTheme.shapes.small)
+            modifier = Modifier.size(54.dp),
+            shape = RoundedCornerShape(8.dp)
         )
 
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(16.dp))
+        Spacer(modifier = Modifier.width(12.dp))
 
-        // Track Info
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            verticalArrangement = Arrangement.Center
-        ) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = track.title,
-                style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis
             )
-            androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 2.dp))
             Text(
                 text = track.artist,
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis
             )
-            androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 2.dp))
-            Row {
-                Text(
-                    text = track.album,
-                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant.copy(alpha = 0.7f),
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.TextOverflow.Ellipsis
-                )
-                if (track.source != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (track.album.isNotBlank()) {
                     Text(
-                        text = " • ${track.source.name}",
-                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                        text = track.album,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Text(
+                        text = " • ",
+                        style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant.copy(alpha = 0.5f)
                     )
                 }
+                Text(
+                    text = track.source.name,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.primary.copy(alpha = 0.85f)
+                )
             }
         }
 
-        // Duration
-        Text(
-            text = formatDuration(track.duration),
-            style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant
-        )
+        Spacer(modifier = Modifier.width(8.dp))
 
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(8.dp))
+        if (track.duration > 0) {
+            Text(
+                text = formatDuration(track.duration),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant
+            )
+        }
 
-        // Play Button
-        androidx.compose.material3.IconButton(onClick = onPlayClick) {
+        IconButton(onClick = onClick) {
             Icon(
-                androidx.compose.material.icons.filled.PlayArrow,
+                imageVector = Icons.Filled.PlayArrow,
                 contentDescription = "Play",
                 tint = colors.primary
             )
         }
 
-        // More Options
-        androidx.compose.material3.IconButton(onClick = onAddToQueueClick) {
-            Icon(
-                androidx.compose.material.icons.filled.AddCircleOutline,
-                contentDescription = "Add to queue",
-                tint = colors.onSurfaceVariant
-            )
+        Box {
+            IconButton(onClick = { menuExpanded = true }) {
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = "More options",
+                    tint = colors.onSurfaceVariant
+                )
+            }
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Add to Queue") },
+                    leadingIcon = { Icon(Icons.Filled.AddCircleOutline, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        onAddToQueueClick()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(if (isFavorite) "Remove Favorite" else "Add to Favorites") },
+                    leadingIcon = {
+                        Icon(
+                            if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = null
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onToggleFavorite()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Download") },
+                    leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        onDownloadClick()
+                    }
+                )
+            }
         }
     }
 }
 
 @Composable
-fun SearchSuggestions() {
-    val suggestions = listOf("Pop", "Rock", "Hip Hop", "Electronic", "Indie", "R&B", "Country", "Latin")
-    val recentSearches = listOf("Taylor Swift", "The Beatles", "Drake", "Billie Eilish")
+fun SearchSuggestions(
+    recentSearches: List<String>,
+    onQuerySelected: (String) -> Unit,
+    onClearRecent: () -> Unit
+) {
+    val genres = listOf("Pop", "Rock", "Hip-Hop", "Electronic", "Indie", "R&B", "Bollywood", "Latin")
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp, 8.dp, 16.dp, 24.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp)
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // Browse by Genre
         item {
-            VStack(spacing = 8.dp) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Browse by Genre", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                }
-
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(suggestions) { genre ->
-                        GenreChip(label = genre)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Browse by Genre",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(genres) { genre ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { onQuerySelected(genre) },
+                            label = { Text(genre) }
+                        )
                     }
                 }
             }
         }
 
-        // Recent Searches
         if (recentSearches.isNotEmpty()) {
             item {
-                VStack(spacing = 8.dp) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Recent Searches", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        androidx.compose.material3.TextButton(onClick = { /* Clear history */ }) {
-                            Text("Clear")
-                        }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Recent Searches",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(onClick = onClearRecent) {
+                        Text("Clear")
                     }
+                }
+            }
 
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        items(recentSearches) { search ->
-                            RecentSearchItem(label = search)
-                        }
-                    }
+            items(recentSearches) { query ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onQuerySelected(query) }
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Text(
+                        text = query,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.NorthEast,
+                        contentDescription = "Search",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }
     }
-}
-
-@Composable
-fun GenreChip(label: String) {
-    androidx.compose.material3.FilterChip(
-        selected = false,
-        onClick = { /* Search for genre */ },
-        label = { Text(label, style = androidx.compose.material3.MaterialTheme.typography.labelLarge) },
-        modifier = Modifier.height(40.dp)
-    )
-}
-
-@Composable
-fun RecentSearchItem(label: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .fillMaxHeight()
-            .clickable { /* Search again */ }
-            .padding(vertical = 12.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            androidx.compose.material.icons.filled.History,
-            contentDescription = "Recent",
-            tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(24.dp).padding(end = 16.dp)
-        )
-        Text(
-            text = label,
-            style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.weight(1f)
-        )
-        Icon(
-            androidx.compose.material.icons.filled.NorthEast,
-            contentDescription = "Search",
-            tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(24.dp)
-        )
-    }
-}
-
-@Composable
-fun VStack(spacing: androidx.compose.ui.unit.Dp = 0.dp, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(spacing), content = content)
 }
 
 private fun formatDuration(millis: Long): String {
+    if (millis <= 0) return ""
     val seconds = (millis / 1000).toInt()
     val minutes = seconds / 60
     val secs = seconds % 60
-    return String.format("%d:%02d", minutes, secs)
+    return String.format(java.util.Locale.US, "%d:%02d", minutes, secs)
 }

@@ -24,6 +24,7 @@ object Constants {
 
     const val LRCLIB_BASE_URL = "https://lrclib.net/"
     const val JIOSAAVN_BASE_URL = "https://saavn.dev/api/"
+    const val DEEZER_BASE_URL = "https://api.deezer.com/"
 
     // App Configuration
     const val DEFAULT_SEARCH_LIMIT = 50
@@ -46,7 +47,7 @@ object Constants {
 
     // Database
     const val DATABASE_NAME = "mymusicapp.db"
-    const val DATABASE_VERSION = 1
+    const val DATABASE_VERSION = 2
 
     // WorkManager
     const val DOWNLOAD_WORK_TAG = "download_track_work"
@@ -56,7 +57,6 @@ object Constants {
     const val NOTIFICATION_CHANNEL_ID = "media_playback"
     const val NOTIFICATION_CHANNEL_NAME = "Media Playback"
     const val NOTIFICATION_ID = 1001
-    const val FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
 
     // Keys for SharedPreferences
     const val PREF_THEME_MODE = "theme_mode"

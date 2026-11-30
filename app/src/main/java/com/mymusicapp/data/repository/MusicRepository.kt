@@ -1,41 +1,32 @@
 package com.mymusicapp.data.repository
 
+import android.content.Context
+import android.os.Environment
 import com.mymusicapp.data.Constants
 import com.mymusicapp.data.api.ApiModule
-import com.mymusicapp.data.api.ITunesApiService
-import com.mymusicapp.data.api.LRCLibApiService
-import com.mymusicapp.data.api.PipedApiService
-import com.mymusicapp.data.api.InvidiousApiService
-import com.mymusicapp.data.api.JioSaavnApiService
-import com.mymusicapp.data.api.PipedStreamResponse
-import com.mymusicapp.data.api.PipedAudioStream
-import com.mymusicapp.data.api.PipedAdaptiveFormat
-import com.mymusicapp.data.api.InvidiousStreamResponse
-import com.mymusicapp.data.api.InvidiousAdaptiveFormat
-import com.mymusicapp.data.api.InvidiousFormatStream
-import com.mymusicapp.data.api.JioSaavnSong
-import com.mymusicapp.data.api.JioSaavnSongDetailsResponse
-import com.mymusicapp.data.api.InvidiousVideo
-import com.mymusicapp.data.api.PipedVideo
+import com.mymusicapp.data.api.DeezerTrack
 import com.mymusicapp.data.api.ITunesTrack
-import com.mymusicapp.data.api.LyricsResponse
+import com.mymusicapp.data.api.InvidiousVideo
+import com.mymusicapp.data.api.JioSaavnSong
+import com.mymusicapp.data.api.PipedVideo
 import com.mymusicapp.data.database.AppDatabase
-import com.mymusicapp.data.model.Track
-import com.mymusicapp.data.model.TrackEntity
-import com.mymusicapp.data.model.TrackSource
 import com.mymusicapp.data.model.DownloadEntity
 import com.mymusicapp.data.model.DownloadStatus
 import com.mymusicapp.data.model.FavoriteEntity
+import com.mymusicapp.data.model.LyricLine
 import com.mymusicapp.data.model.PlaylistEntity
+import com.mymusicapp.data.model.Track
+import com.mymusicapp.data.model.TrackEntity
+import com.mymusicapp.data.model.TrackSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import retrofit2.Response
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URL
@@ -51,24 +42,36 @@ sealed class Result<out T> {
         fun <T> failure(exception: Exception): Result<T> = Failure(exception)
     }
 
+    val data: T
+        get() = getOrThrow()
+
     fun isSuccess(): Boolean = this is Success
     fun isFailure(): Boolean = this is Failure
     fun getOrThrow(): T = when (this) {
         is Success -> value
         is Failure -> throw exception
     }
+
+    fun getOrNull(): T? = when (this) {
+        is Success -> value
+        is Failure -> null
+    }
+
     fun onSuccess(action: (T) -> Unit): Result<T> {
         if (this is Success) action(value)
         return this
     }
+
     fun onFailure(action: (Exception) -> Unit): Result<T> {
         if (this is Failure) action(exception)
         return this
     }
+
     fun <R> map(transform: (T) -> R): Result<R> = when (this) {
         is Success -> Success(transform(value))
         is Failure -> this
     }
+
     fun <R> flatMap(transform: (T) -> Result<R>): Result<R> = when (this) {
         is Success -> transform(value)
         is Failure -> this
@@ -76,18 +79,21 @@ sealed class Result<out T> {
 }
 
 interface MusicRepository {
-    // Search
+    // Search & Discovery
     suspend fun searchTracks(query: String, limit: Int = Constants.DEFAULT_SEARCH_LIMIT): Result<List<Track>>
+    suspend fun getTrendingTracks(limit: Int = 25): Result<List<Track>>
     suspend fun getTrackById(id: String, source: TrackSource): Result<Track?>
 
     // Streaming
     suspend fun resolveStreamUrl(track: Track): Result<String>
 
     // Lyrics
-    suspend fun getLyrics(track: Track): Result<String?>
+    suspend fun getLyrics(track: Track): Result<List<LyricLine>>
 
     // Local Database
     fun getDownloadedTracks(): Flow<List<Track>>
+    fun getRecentlyPlayedTracks(limit: Int = 20): Flow<List<Track>>
+    suspend fun recordTrackPlayed(track: Track)
     suspend fun getTrackByIdLocal(trackId: String): Track?
     suspend fun insertTrack(track: Track, isDownloaded: Boolean, localFilePath: String?)
     suspend fun updateTrackDownloadStatus(trackId: String, isDownloaded: Boolean, localFilePath: String?)
@@ -117,8 +123,8 @@ interface MusicRepository {
 }
 
 class MusicRepositoryImpl(
-    private val context: android.content.Context,
-    private val database: AppDatabase,
+    private val context: Context,
+    database: AppDatabase,
     private val scope: CoroutineScope
 ) : MusicRepository {
 
@@ -127,248 +133,354 @@ class MusicRepositoryImpl(
     private val favoriteDao = database.favoriteDao()
     private val playlistDao = database.playlistDao()
 
-    private val activeDownloads = MutableStateFlow<Map<String, DownloadEntity>>(emptyMap())
-    private val downloadProgress = MutableStateFlow<Map<String, DownloadEntity>>(emptyMap())
-
     private val atomicDownloadCount = AtomicInteger(0)
 
-    override suspend fun searchTracks(query: String, limit: Int): Result<List<Track>> {
-        return try {
-            val tracks = mutableListOf<Track>()
+    override suspend fun searchTracks(query: String, limit: Int): Result<List<Track>> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@withContext Result.success(emptyList())
 
-            // Search iTunes
-            val iTunesResult = ApiModule.iTunesApi.searchTracks(query, limit = limit)
-            if (iTunesResult.isSuccessful) {
-                val body = iTunesResult.body()
-                if (body != null) {
-                    val iTunesTracks = body.results.map { mapITunesTrack(it) }
-                    tracks.addAll(iTunesTracks)
-                }
+        try {
+            coroutineScope {
+                val iTunesDeferred = async { searchITunes(trimmed, limit) }
+                val deezerDeferred = async { searchDeezer(trimmed, limit) }
+                val pipedDeferred = async { searchPiped(trimmed) }
+                val invidiousDeferred = async { searchInvidious(trimmed) }
+                val jioSaavnDeferred = async { searchJioSaavn(trimmed, limit) }
+
+                val combined = mutableListOf<Track>()
+                combined.addAll(iTunesDeferred.await())
+                combined.addAll(deezerDeferred.await())
+                combined.addAll(jioSaavnDeferred.await())
+                combined.addAll(pipedDeferred.await())
+                combined.addAll(invidiousDeferred.await())
+
+                val uniqueTracks = combined
+                    .filter { it.title.isNotBlank() }
+                    .distinctBy { "${it.title.trim().lowercase()}|${it.artist.trim().lowercase()}" }
+                    .take(limit)
+
+                Result.success(uniqueTracks)
             }
-
-            // Search Piped
-            try {
-                val pipedResult = ApiModule.getPipedApi().search(query, page = 1)
-                if (pipedResult.isSuccessful) {
-                    val body = pipedResult.body()
-                    if (body != null) {
-                        val pipedTracks = body.items.map { mapPipedVideo(it) }
-                        tracks.addAll(pipedTracks)
-                    }
-                }
-            } catch (e: Exception) {
-                // Try next Piped instance
-                ApiModule.rotatePipedInstance()
-            }
-
-            // Search Invidious
-            try {
-                val invidiousResult = ApiModule.getInvidiousApi().search(query)
-                if (invidiousResult.isSuccessful) {
-                    val body = invidiousResult.body()
-                    if (body != null) {
-                        val invidiousTracks = body.results.map { mapInvidiousVideo(it) }
-                        tracks.addAll(invidiousTracks)
-                    }
-                }
-            } catch (e: Exception) {
-                ApiModule.rotateInvidiousInstance()
-            }
-
-            // Search JioSaavn
-            try {
-                val jioSaavnResult = ApiModule.jioSaavnApi.search(query, limit = limit)
-                if (jioSaavnResult.isSuccessful) {
-                    val body = jioSaavnResult.body()
-                    if (body != null) {
-                        val songs = body.results?.songs?.data
-                        if (songs != null) {
-                            val jioSaavnTracks = songs.map { mapJioSaavnSong(it) }
-                            tracks.addAll(jioSaavnTracks)
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                // JioSaavn might not be available
-            }
-
-            // Remove duplicates based on title+artist
-            val uniqueTracks = tracks.distinctBy { it.title.lowercase() + it.artist.lowercase() }
-            val resultList = uniqueTracks.take(limit)
-            Result.success(resultList)
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    override suspend fun getTrackById(id: String, source: TrackSource): Result<Track?> {
+    override suspend fun getTrendingTracks(limit: Int): Result<List<Track>> = withContext(Dispatchers.IO) {
+        try {
+            val deezerCharts = try {
+                val res = ApiModule.deezerApi.getChartTracks(limit)
+                if (res.isSuccessful) {
+                    res.body()?.data?.map { mapDeezerTrack(it) }.orEmpty()
+                } else {
+                    emptyList()
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+
+            if (deezerCharts.isNotEmpty()) {
+                return@withContext Result.success(deezerCharts.take(limit))
+            }
+
+            // Fallback to searching top hits across sources
+            searchTracks("top hits", limit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun searchITunes(query: String, limit: Int): List<Track> {
         return try {
+            val res = ApiModule.iTunesApi.searchTracks(query, limit = limit)
+            if (res.isSuccessful) {
+                res.body()?.results?.map { mapITunesTrack(it) }.orEmpty()
+            } else {
+                emptyList()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private suspend fun searchDeezer(query: String, limit: Int): List<Track> {
+        return try {
+            val res = ApiModule.deezerApi.searchTracks(query, limit = limit)
+            if (res.isSuccessful) {
+                res.body()?.data?.map { mapDeezerTrack(it) }.orEmpty()
+            } else {
+                emptyList()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private suspend fun searchPiped(query: String): List<Track> {
+        repeat(Constants.PIPED_INSTANCES.size) {
+            try {
+                val res = ApiModule.getPipedApi().search(query)
+                if (res.isSuccessful) {
+                    val items = res.body()?.items.orEmpty()
+                    if (items.isNotEmpty()) {
+                        return items.mapNotNull { video ->
+                            val videoId = extractYouTubeId(video.url)
+                            if (videoId.isNotBlank()) mapPipedVideo(video, videoId) else null
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Rotate to next instance
+            }
+            ApiModule.rotatePipedInstance()
+        }
+        return emptyList()
+    }
+
+    private suspend fun searchInvidious(query: String): List<Track> {
+        repeat(Constants.INVIDIOUS_INSTANCES.size) {
+            try {
+                val res = ApiModule.getInvidiousApi().search(query)
+                if (res.isSuccessful) {
+                    val items = res.body().orEmpty()
+                    if (items.isNotEmpty()) {
+                        return items.filter { it.videoId.isNotBlank() }.map { mapInvidiousVideo(it) }
+                    }
+                }
+            } catch (_: Exception) {
+                // Rotate to next instance
+            }
+            ApiModule.rotateInvidiousInstance()
+        }
+        return emptyList()
+    }
+
+    private suspend fun searchJioSaavn(query: String, limit: Int): List<Track> {
+        return try {
+            val res = ApiModule.jioSaavnApi.search(query, limit = limit)
+            if (res.isSuccessful) {
+                val body = res.body()
+                val songs = body?.data?.results
+                    ?: body?.data?.data
+                    ?: body?.results?.songs?.results
+                    ?: body?.results?.songs?.data
+                    ?: emptyList()
+                songs.map { mapJioSaavnSong(it) }
+            } else {
+                emptyList()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    override suspend fun getTrackById(id: String, source: TrackSource): Result<Track?> = withContext(Dispatchers.IO) {
+        try {
             when (source) {
                 TrackSource.ITUNES -> {
-                    val result = ApiModule.iTunesApi.lookupTrack(id)
-                    if (result.isSuccessful) {
-                        val body = result.body()
-                        if (body != null && body.results.isNotEmpty()) {
-                            val track = mapITunesTrack(body.results[0])
-                            Result.success(track)
-                        } else {
-                            Result.success(null)
-                        }
-                    } else {
-                        Result.success(null)
-                    }
-                }
-                TrackSource.PIPED -> {
-                    // Piped doesn't have direct ID lookup easily, would need search
-                    Result.success(null)
-                }
-                TrackSource.INVIDIOUS -> {
-                    Result.success(null)
+                    val cleanId = id.removePrefix("itunes_")
+                    val result = ApiModule.iTunesApi.lookupTrack(cleanId)
+                    val track = if (result.isSuccessful) {
+                        result.body()?.results?.firstOrNull()?.let { mapITunesTrack(it) }
+                    } else null
+                    Result.success(track)
                 }
                 TrackSource.JIOSAAVN -> {
-                    val result = ApiModule.jioSaavnApi.getSongDetails(id)
-                    if (result.isSuccessful) {
+                    val cleanId = id.removePrefix("jiosaavn_")
+                    val result = ApiModule.jioSaavnApi.getSongDetails(cleanId)
+                    val songs = if (result.isSuccessful) {
                         val body = result.body()
-                        if (body != null) {
-                            // Convert JioSaavnSongDetailsResponse to JioSaavnSong
-                            val song = JioSaavnSong(
-                                id = body.id,
-                                name = body.name,
-                                primaryArtists = body.primaryArtists,
-                                album = body.album,
-                                duration = body.duration,
-                                image = body.image,
-                                downloadUrl = body.downloadUrl,
-                                mediaUrl = body.mediaUrl,
-                                explicitContent = body.explicitContent
-                            )
-                            val track = mapJioSaavnSong(song)
-                            Result.success(track)
-                        } else {
-                            Result.success(null)
-                        }
-                    } else {
-                        Result.success(null)
-                    }
+                        body?.data?.results ?: body?.data?.data ?: body?.results?.songs?.results ?: emptyList()
+                    } else emptyList()
+                    Result.success(songs.firstOrNull()?.let { mapJioSaavnSong(it) })
                 }
-                else -> Result.success(null)
+                else -> Result.success(getTrackByIdLocal(id))
             }
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    override suspend fun resolveStreamUrl(track: Track): Result<String> {
-        // If track already has a stream URL, return it
-        val streamUrl = track.streamUrl
-        if (streamUrl != null) return Result.success(streamUrl)
+    override suspend fun resolveStreamUrl(track: Track): Result<String> = withContext(Dispatchers.IO) {
+        // 1. Prefer downloaded local file when available
+        val localTrack = trackDao.getTrackById(track.id)
+        if (localTrack?.isDownloaded == true && !localTrack.localFilePath.isNullOrBlank()) {
+            val localFile = File(localTrack.localFilePath)
+            if (localFile.exists() && localFile.length() > 0) {
+                return@withContext Result.success(localFile.toURI().toString())
+            }
+        }
+        if (track.isDownloaded && !track.localFilePath.isNullOrBlank()) {
+            val localFile = File(track.localFilePath)
+            if (localFile.exists() && localFile.length() > 0) {
+                return@withContext Result.success(localFile.toURI().toString())
+            }
+        }
 
-        return when (track.source) {
-            TrackSource.PIPED -> resolvePipedStream(track.id)
-            TrackSource.INVIDIOUS -> resolveInvidiousStream(track.id)
+        // 2. Resolve based on track source
+        when (track.source) {
+            TrackSource.PIPED -> {
+                val videoId = track.id.removePrefix("piped_")
+                val piped = resolvePipedStream(videoId)
+                if (piped.isSuccess()) piped else resolveInvidiousStream(videoId)
+            }
+            TrackSource.INVIDIOUS -> {
+                val videoId = track.id.removePrefix("invidious_")
+                val invidious = resolveInvidiousStream(videoId)
+                if (invidious.isSuccess()) invidious else resolvePipedStream(videoId)
+            }
             TrackSource.JIOSAAVN -> {
-                val url = track.downloadUrl
-                if (url != null) Result.success(url) else Result.failure(Exception("No stream URL for JioSaavn track"))
+                val url = track.streamUrl ?: track.downloadUrl
+                if (!url.isNullOrBlank()) Result.success(url)
+                else Result.failure(Exception("No stream URL available for track"))
             }
-            TrackSource.ITUNES -> {
-                val url = track.downloadUrl
-                if (url != null) Result.success(url) else Result.failure(Exception("iTunes preview only - 30 seconds"))
+            TrackSource.ITUNES, TrackSource.DEEZER -> {
+                // Metadata sources only have 30s previews — resolve full audio via JioSaavn/Piped/Invidious
+                resolveFullAudioForMetadataTrack(track)
             }
-            else -> Result.failure(Exception("Unknown track source"))
+            TrackSource.LOCAL -> {
+                val url = track.localFilePath ?: track.streamUrl
+                if (!url.isNullOrBlank()) Result.success(url)
+                else Result.failure(Exception("Local file not found"))
+            }
+            TrackSource.UNKNOWN -> {
+                val url = track.streamUrl ?: track.downloadUrl
+                if (!url.isNullOrBlank()) Result.success(url)
+                else resolveFullAudioForMetadataTrack(track)
+            }
+        }
+    }
+
+    private suspend fun resolveFullAudioForMetadataTrack(track: Track): Result<String> {
+        val searchQuery = "${track.title} ${track.artist}".trim()
+
+        // Try JioSaavn first (direct fast CDN stream)
+        val saavnMatches = searchJioSaavn(searchQuery, 5)
+        val saavnUrl = saavnMatches.firstOrNull { !it.downloadUrl.isNullOrBlank() }?.downloadUrl
+        if (!saavnUrl.isNullOrBlank()) {
+            return Result.success(saavnUrl)
+        }
+
+        // Try Piped (YouTube audio)
+        val pipedMatches = searchPiped(searchQuery)
+        for (candidate in pipedMatches.take(3)) {
+            val videoId = candidate.id.removePrefix("piped_")
+            val stream = resolvePipedStream(videoId)
+            if (stream.isSuccess()) return stream
+        }
+
+        // Try Invidious (YouTube audio)
+        val invidiousMatches = searchInvidious(searchQuery)
+        for (candidate in invidiousMatches.take(3)) {
+            val videoId = candidate.id.removePrefix("invidious_")
+            val stream = resolveInvidiousStream(videoId)
+            if (stream.isSuccess()) return stream
+        }
+
+        // Fall back to 30s preview URL if full source failed
+        val preview = track.streamUrl ?: track.downloadUrl
+        return if (!preview.isNullOrBlank()) {
+            Result.success(preview)
+        } else {
+            Result.failure(Exception("Could not resolve audio stream for ${track.title}"))
         }
     }
 
     private suspend fun resolvePipedStream(videoId: String): Result<String> {
-        var attempts = 0
-        while (attempts < Constants.PIPED_INSTANCES.size) {
+        repeat(Constants.PIPED_INSTANCES.size) {
             try {
                 val result = ApiModule.getPipedApi().getStreams(videoId)
                 if (result.isSuccessful) {
                     val body = result.body()
                     if (body != null) {
-                        // Check audioStreams first
-                        val audioStreams = body.audioStreams ?: emptyList()
-                        val bestAudioStream = audioStreams
-                            .filter { it.mimeType.startsWith("audio/") }
+                        val bestAudio = body.audioStreams.orEmpty()
+                            .filter { !it.url.isNullOrBlank() && (it.mimeType.orEmpty().startsWith("audio/") || it.audioOnly == true) }
                             .maxByOrNull { it.bitrate }
-                        if (bestAudioStream != null) {
-                            return Result.success(bestAudioStream.url)
+                        if (bestAudio?.url != null) {
+                            return Result.success(bestAudio.url)
                         }
 
-                        // Fall back to adaptiveFormats
-                        val adaptiveFormats = body.adaptiveFormats ?: emptyList()
-                        val bestAdaptiveStream = adaptiveFormats
-                            .filter { it.mimeType.startsWith("audio/") }
+                        val bestAdaptive = body.adaptiveFormats.orEmpty()
+                            .filter { !it.url.isNullOrBlank() && it.mimeType.orEmpty().startsWith("audio/") }
                             .maxByOrNull { it.bitrate }
-                        if (bestAdaptiveStream != null) {
-                            return Result.success(bestAdaptiveStream.url)
+                        if (bestAdaptive?.url != null) {
+                            return Result.success(bestAdaptive.url)
                         }
                     }
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // Try next instance
             }
             ApiModule.rotatePipedInstance()
-            attempts++
         }
         return Result.failure(Exception("Failed to resolve Piped stream"))
     }
 
     private suspend fun resolveInvidiousStream(videoId: String): Result<String> {
-        var attempts = 0
-        while (attempts < Constants.INVIDIOUS_INSTANCES.size) {
+        repeat(Constants.INVIDIOUS_INSTANCES.size) {
             try {
                 val result = ApiModule.getInvidiousApi().getStreams(videoId)
                 if (result.isSuccessful) {
                     val body = result.body()
                     if (body != null) {
-                        // Check adaptiveFormats first
-                        val adaptiveFormats = body.adaptiveFormats ?: emptyList()
-                        val bestAdaptive = adaptiveFormats
-                            .filter { it.mimeType.startsWith("audio/") }
-                            .maxByOrNull { it.bitrate }
-                        if (bestAdaptive != null) {
+                        val bestAdaptive = body.adaptiveFormats.orEmpty()
+                            .filter {
+                                !it.url.isNullOrBlank() &&
+                                    (it.type.orEmpty().startsWith("audio/") || it.mimeType.orEmpty().startsWith("audio/"))
+                            }
+                            .maxByOrNull { it.bitrate?.toIntOrNull() ?: 0 }
+                        if (bestAdaptive?.url != null) {
                             return Result.success(bestAdaptive.url)
                         }
 
-                        // Fall back to formatStreams
-                        val formatStreams = body.formatStreams ?: emptyList()
-                        val bestFormat = formatStreams
-                            .filter { it.mimeType.startsWith("audio/") }
-                            .maxByOrNull { it.bitrate ?: 0 }
-                        if (bestFormat != null) {
+                        val bestFormat = body.formatStreams.orEmpty()
+                            .filter { !it.url.isNullOrBlank() }
+                            .maxByOrNull { it.bitrate?.toIntOrNull() ?: 0 }
+                        if (bestFormat?.url != null) {
                             return Result.success(bestFormat.url)
                         }
                     }
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // Try next instance
             }
             ApiModule.rotateInvidiousInstance()
-            attempts++
         }
         return Result.failure(Exception("Failed to resolve Invidious stream"))
     }
 
-    override suspend fun getLyrics(track: Track): Result<String?> {
-        return try {
+    override suspend fun getLyrics(track: Track): Result<List<LyricLine>> = withContext(Dispatchers.IO) {
+        try {
+            val cleanTitle = track.title.replace(Regex("\\s*\\(.*?\\)|\\s*\\[.*?\\]"), "").trim()
             val result = ApiModule.lrclibApi.getLyrics(
-                trackName = track.title,
+                trackName = cleanTitle.ifEmpty { track.title },
                 artistName = track.artist,
-                albumName = track.album,
-                duration = track.duration.toDouble() / 1000
+                albumName = track.album.takeIf { it.isNotBlank() },
+                duration = (track.duration / 1000.0).takeIf { it > 0 }
             )
             if (result.isSuccessful) {
                 val body = result.body()
-                if (body != null) {
-                    val lyrics = body.syncedLyrics ?: body.plainLyrics
-                    Result.success(lyrics)
-                } else {
-                    Result.success(null)
+                val parsed = parseLrcLyrics(body?.syncedLyrics, body?.plainLyrics)
+                if (parsed.isNotEmpty()) {
+                    return@withContext Result.success(parsed)
                 }
-            } else {
-                Result.success(null)
             }
+
+            // Fallback to LRCLib search endpoint
+            val searchResult = ApiModule.lrclibApi.searchLyrics(
+                trackName = cleanTitle.ifEmpty { track.title },
+                artistName = track.artist
+            )
+            if (searchResult.isSuccessful) {
+                val best = searchResult.body()?.firstOrNull {
+                    !it.syncedLyrics.isNullOrBlank() || !it.plainLyrics.isNullOrBlank()
+                }
+                if (best != null) {
+                    return@withContext Result.success(parseLrcLyrics(best.syncedLyrics, best.plainLyrics))
+                }
+            }
+
+            Result.success(emptyList())
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -381,9 +493,28 @@ class MusicRepositoryImpl(
         }
     }
 
+    override fun getRecentlyPlayedTracks(limit: Int): Flow<List<Track>> {
+        return trackDao.getRecentlyPlayedTracks(limit).map { entities ->
+            entities.map { TrackEntity.toTrack(it) }
+        }
+    }
+
+    override suspend fun recordTrackPlayed(track: Track) {
+        withContext(Dispatchers.IO) {
+            val existing = trackDao.getTrackById(track.id)
+            val now = System.currentTimeMillis()
+            if (existing == null) {
+                trackDao.insertTrack(
+                    TrackEntity.fromTrack(track).copy(lastPlayedAt = now)
+                )
+            } else {
+                trackDao.updateLastPlayedAt(track.id, now)
+            }
+        }
+    }
+
     override suspend fun getTrackByIdLocal(trackId: String): Track? {
-        val entity = trackDao.getTrackById(trackId)
-        return entity?.let { TrackEntity.toTrack(it) }
+        return trackDao.getTrackById(trackId)?.let { TrackEntity.toTrack(it) }
     }
 
     override suspend fun insertTrack(track: Track, isDownloaded: Boolean, localFilePath: String?) {
@@ -396,150 +527,154 @@ class MusicRepositoryImpl(
     }
 
     override suspend fun deleteLocalTrack(trackId: String) {
-        trackDao.deleteTrackById(trackId)
-        // Also delete the local file if exists
         val entity = trackDao.getTrackById(trackId)
         entity?.localFilePath?.let { path ->
             File(path).delete()
         }
+        trackDao.deleteTrackById(trackId)
     }
 
     // Downloads
     override fun getActiveDownloads(): Flow<List<DownloadEntity>> {
-        return downloadDao.getDownloadsByStatus(listOf(
-            DownloadStatus.PENDING.name,
-            DownloadStatus.DOWNLOADING.name,
-            DownloadStatus.PAUSED.name
-        ))
+        return downloadDao.getDownloadsByStatus(
+            listOf(
+                DownloadStatus.PENDING.name,
+                DownloadStatus.DOWNLOADING.name,
+                DownloadStatus.PAUSED.name
+            )
+        )
     }
 
     override fun getDownloadProgress(trackId: String): Flow<DownloadEntity?> {
         return downloadDao.getDownloadByTrackIdFlow(trackId)
     }
 
-    override suspend fun startDownload(track: Track): Result<String> {
-        return withContext(Dispatchers.IO) {
-            try {
-                // Check if already downloading
-                val existing = downloadDao.getDownloadByTrackId(track.id)
-                if (existing != null && existing.status != DownloadStatus.COMPLETED.name && existing.status != DownloadStatus.FAILED.name) {
-                    Result.failure(Exception("Already downloading"))
-                } else {
-                    // Check concurrent download limit
-                    if (atomicDownloadCount.get() >= Constants.MAX_CONCURRENT_DOWNLOADS) {
-                        Result.failure(Exception("Max concurrent downloads reached"))
-                    } else {
-                        // Resolve stream URL if needed
-                        val streamUrlResult = resolveStreamUrl(track)
-                        if (streamUrlResult is Result.Failure) {
-                            streamUrlResult
-                        } else {
-                            val streamUrl = streamUrlResult.getOrThrow()
-
-                            // Create download directory
-                            val musicDir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC)
-                            if (musicDir == null) {
-                                Result.failure(Exception("Cannot access storage"))
-                            } else {
-                                val downloadDir = File(musicDir, "MyMusicApp")
-                                if (!downloadDir.exists()) {
-                                    downloadDir.mkdirs()
-                                }
-
-                                val fileName = "${track.id}_${track.title.replace("[^a-zA-Z0-9]", "_")}.m4a"
-                                val localFile = File(downloadDir, fileName)
-
-                                // Create download entity
-                                val downloadEntity = DownloadEntity(
-                                    trackId = track.id,
-                                    title = track.title,
-                                    artist = track.artist,
-                                    artworkUrl = track.artworkUrl,
-                                    downloadUrl = streamUrl,
-                                    status = DownloadStatus.PENDING.name
-                                )
-
-                                downloadDao.insertDownload(downloadEntity)
-                                atomicDownloadCount.incrementAndGet()
-
-                                // Start actual download in background
-                                scope.launch(Dispatchers.IO) {
-                                    downloadFile(track, streamUrl, localFile, downloadEntity)
-                                }
-
-                                Result.success(localFile.absolutePath)
-                            }
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                Result.failure(e)
+    override suspend fun startDownload(track: Track): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val existing = downloadDao.getDownloadByTrackId(track.id)
+            if (existing != null &&
+                existing.status != DownloadStatus.COMPLETED.name &&
+                existing.status != DownloadStatus.FAILED.name &&
+                existing.status != DownloadStatus.CANCELLED.name
+            ) {
+                return@withContext Result.failure(Exception("Already downloading"))
             }
+
+            if (atomicDownloadCount.get() >= Constants.MAX_CONCURRENT_DOWNLOADS) {
+                return@withContext Result.failure(Exception("Max concurrent downloads reached"))
+            }
+
+            val streamUrlResult = resolveStreamUrl(track)
+            if (streamUrlResult is Result.Failure) {
+                return@withContext streamUrlResult
+            }
+            val streamUrl = streamUrlResult.getOrThrow()
+
+            val musicDir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
+                ?: return@withContext Result.failure(Exception("Cannot access storage"))
+
+            val downloadDir = File(musicDir, "MyMusicApp")
+            if (!downloadDir.exists()) {
+                downloadDir.mkdirs()
+            }
+
+            val safeTitle = track.title.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val fileName = "${track.id}_$safeTitle.m4a"
+            val localFile = File(downloadDir, fileName)
+
+            // Ensure track is in tracks table
+            if (trackDao.getTrackById(track.id) == null) {
+                trackDao.insertTrack(TrackEntity.fromTrack(track))
+            }
+
+            val downloadEntity = DownloadEntity(
+                trackId = track.id,
+                title = track.title,
+                artist = track.artist,
+                artworkUrl = track.artworkUrl,
+                downloadUrl = streamUrl,
+                localFilePath = localFile.absolutePath,
+                status = DownloadStatus.PENDING.name
+            )
+
+            downloadDao.insertDownload(downloadEntity)
+            atomicDownloadCount.incrementAndGet()
+
+            scope.launch(Dispatchers.IO) {
+                downloadFile(track, streamUrl, localFile)
+            }
+
+            Result.success(localFile.absolutePath)
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
     private suspend fun downloadFile(
         track: Track,
         url: String,
-        file: File,
-        downloadEntity: DownloadEntity
+        file: File
     ) {
         var retryCount = 0
-        while (retryCount < Constants.DOWNLOAD_RETRY_COUNT) {
-            try {
-                downloadDao.updateStatus(track.id, DownloadStatus.DOWNLOADING.name)
+        try {
+            while (retryCount < Constants.DOWNLOAD_RETRY_COUNT) {
+                try {
+                    downloadDao.updateStatus(track.id, DownloadStatus.DOWNLOADING.name)
 
-                val connection = URL(url).openConnection()
-                connection.connectTimeout = Constants.DOWNLOAD_TIMEOUT_SECONDS * 1000
-                connection.readTimeout = Constants.DOWNLOAD_TIMEOUT_SECONDS * 1000
+                    val connection = URL(url).openConnection()
+                    connection.connectTimeout = Constants.DOWNLOAD_TIMEOUT_SECONDS * 1000
+                    connection.readTimeout = Constants.DOWNLOAD_TIMEOUT_SECONDS * 1000
 
-                val contentLength = connection.contentLengthLong
-                if (contentLength > 0) {
-                    downloadDao.updateProgress(track.id, 0, 0, DownloadStatus.DOWNLOADING.name)
-                    // Note: Room doesn't support updating totalBytes directly in this DAO, would need to add
-                }
+                    val contentLength = connection.contentLengthLong
+                    if (contentLength > 0) {
+                        downloadDao.updateProgress(track.id, 0, 0, DownloadStatus.DOWNLOADING.name)
+                    }
 
-                val inputStream = connection.getInputStream()
-                val outputStream = FileOutputStream(file)
+                    connection.getInputStream().use { inputStream ->
+                        FileOutputStream(file).use { outputStream ->
+                            val buffer = ByteArray(Constants.DOWNLOAD_CHUNK_SIZE)
+                            var totalDownloaded = 0L
+                            var len: Int
+                            while (inputStream.read(buffer).also { len = it } != -1) {
+                                val current = downloadDao.getDownloadByTrackId(track.id)
+                                if (current?.status == DownloadStatus.CANCELLED.name) {
+                                    file.delete()
+                                    return
+                                }
+                                outputStream.write(buffer, 0, len)
+                                totalDownloaded += len
+                                val progress = if (contentLength > 0) {
+                                    ((totalDownloaded * 100) / contentLength).toInt().coerceIn(0, 100)
+                                } else 0
+                                downloadDao.updateProgress(
+                                    track.id,
+                                    progress,
+                                    totalDownloaded,
+                                    DownloadStatus.DOWNLOADING.name
+                                )
+                            }
+                        }
+                    }
 
-                val buffer = ByteArray(Constants.DOWNLOAD_CHUNK_SIZE)
-                var totalDownloaded = 0L
-                var len: Int
-
-                while (inputStream.read(buffer).also { len = it } != -1) {
-                    outputStream.write(buffer, 0, len)
-                    totalDownloaded += len
-
-                    val progress = if (contentLength > 0) (totalDownloaded * 100 / contentLength).toInt() else 0
-                    downloadDao.updateProgress(track.id, progress, totalDownloaded, DownloadStatus.DOWNLOADING.name)
-                }
-
-                outputStream.close()
-                inputStream.close()
-
-                // Mark as completed
-                downloadDao.markCompleted(
-                    track.id,
-                    DownloadStatus.COMPLETED.name,
-                    file.absolutePath,
-                    System.currentTimeMillis()
-                )
-
-                // Update track entity
-                trackDao.updateDownloadStatus(track.id, true, file.absolutePath)
-
-                atomicDownloadCount.decrementAndGet()
-                return
-
-            } catch (e: Exception) {
-                retryCount++
-                if (retryCount >= Constants.DOWNLOAD_RETRY_COUNT) {
-                    downloadDao.updateStatus(track.id, DownloadStatus.FAILED.name)
-                    atomicDownloadCount.decrementAndGet()
+                    downloadDao.markCompleted(
+                        track.id,
+                        DownloadStatus.COMPLETED.name,
+                        file.absolutePath,
+                        System.currentTimeMillis()
+                    )
+                    trackDao.updateDownloadStatus(track.id, true, file.absolutePath)
                     return
+                } catch (_: Exception) {
+                    retryCount++
+                    if (retryCount >= Constants.DOWNLOAD_RETRY_COUNT) {
+                        downloadDao.updateStatus(track.id, DownloadStatus.FAILED.name)
+                        return
+                    }
+                    delay(Constants.DOWNLOAD_RETRY_DELAY_MS.toLong())
                 }
-                Thread.sleep(Constants.DOWNLOAD_RETRY_DELAY_MS.toLong())
             }
+        } finally {
+            atomicDownloadCount.decrementAndGet()
         }
     }
 
@@ -550,15 +685,12 @@ class MusicRepositoryImpl(
     override suspend fun resumeDownload(trackId: String) {
         val download = downloadDao.getDownloadByTrackId(trackId)
         if (download != null && download.status == DownloadStatus.PAUSED.name) {
-            // Resume logic would go here
             downloadDao.updateStatus(trackId, DownloadStatus.PENDING.name)
-            // Re-start download
         }
     }
 
     override suspend fun cancelDownload(trackId: String) {
         downloadDao.updateStatus(trackId, DownloadStatus.CANCELLED.name)
-        // Delete partial file
         val download = downloadDao.getDownloadByTrackId(trackId)
         download?.localFilePath?.let { File(it).delete() }
     }
@@ -582,12 +714,14 @@ class MusicRepositoryImpl(
     }
 
     override suspend fun toggleFavorite(track: Track) {
+        if (trackDao.getTrackById(track.id) == null) {
+            trackDao.insertTrack(TrackEntity.fromTrack(track))
+        }
         val isFav = favoriteDao.isFavorite(track.id) == 1
         if (isFav) {
             favoriteDao.removeFavoriteByTrackId(track.id)
         } else {
-            val entity = FavoriteEntity(trackId = track.id)
-            favoriteDao.addFavorite(entity)
+            favoriteDao.addFavorite(FavoriteEntity(trackId = track.id))
         }
     }
 
@@ -621,7 +755,7 @@ class MusicRepositoryImpl(
     override suspend fun addTrackToPlaylist(playlistId: Long, trackId: String) {
         val playlist = playlistDao.getPlaylistById(playlistId)
         playlist?.let {
-            val trackIds = it.trackIds.split(",").filter { it.isNotBlank() }.toMutableSet()
+            val trackIds = it.trackIds.split(",").filter { id -> id.isNotBlank() }.toMutableSet()
             trackIds.add(trackId)
             playlistDao.updatePlaylistTracks(playlistId, trackIds.joinToString(","), System.currentTimeMillis())
         }
@@ -630,7 +764,7 @@ class MusicRepositoryImpl(
     override suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: String) {
         val playlist = playlistDao.getPlaylistById(playlistId)
         playlist?.let {
-            val trackIds = it.trackIds.split(",").filter { it.isNotBlank() }.toMutableSet()
+            val trackIds = it.trackIds.split(",").filter { id -> id.isNotBlank() }.toMutableSet()
             trackIds.remove(trackId)
             playlistDao.updatePlaylistTracks(playlistId, trackIds.joinToString(","), System.currentTimeMillis())
         }
@@ -638,18 +772,17 @@ class MusicRepositoryImpl(
 
     // Mapping functions
     private fun mapITunesTrack(track: ITunesTrack): Track {
-        val artworkUrl = track.artworkUrl600
-            ?: track.artworkUrl100.replace("100x100", "600x600")
-            ?: track.artworkUrl100
+        val rawArt = track.artworkUrl600 ?: track.artworkUrl100.orEmpty()
+        val artworkUrl = rawArt.replace("100x100", "600x600")
 
         return Track(
             id = "itunes_${track.trackId}",
             title = track.trackName,
             artist = track.artistName,
-            album = track.collectionName,
+            album = track.collectionName.orEmpty(),
             artworkUrl = artworkUrl,
-            duration = track.trackTimeMillis,
-            streamUrl = track.previewUrl, // Only 30-second preview
+            duration = track.trackTimeMillis ?: 0L,
+            streamUrl = track.previewUrl,
             downloadUrl = track.previewUrl,
             source = TrackSource.ITUNES,
             trackNumber = track.trackNumber ?: 0,
@@ -660,57 +793,124 @@ class MusicRepositoryImpl(
         )
     }
 
-    private fun mapPipedVideo(video: PipedVideo): Track {
-        val videoId = video.url.substringAfterLast("v=")
-        val thumbnail = video.thumbnail?.maxByOrNull { it.width * it.height }?.url
-            ?: "https://img.youtube.com/vi/${videoId}/maxresdefault.jpg"
+    private fun mapDeezerTrack(track: DeezerTrack): Track {
+        val artwork = track.album?.coverXl
+            ?: track.album?.coverBig
+            ?: track.album?.coverMedium
+            ?: ""
 
         return Track(
-            id = "piped_${videoId}",
+            id = "deezer_${track.id}",
+            title = track.title,
+            artist = track.artist?.name.orEmpty(),
+            album = track.album?.title.orEmpty(),
+            artworkUrl = artwork,
+            duration = track.duration.toLong() * 1000L,
+            streamUrl = track.preview,
+            downloadUrl = track.preview,
+            source = TrackSource.DEEZER,
+            isExplicit = track.explicitLyrics
+        )
+    }
+
+    private fun mapPipedVideo(video: PipedVideo, videoId: String): Track {
+        val thumbnail = video.thumbnail?.takeIf { it.isNotBlank() }
+            ?: "https://img.youtube.com/vi/$videoId/hqdefault.jpg"
+        val artist = video.uploaderName ?: video.channelName ?: "YouTube"
+
+        return Track(
+            id = "piped_$videoId",
             title = video.title,
-            artist = video.channelName,
-            album = video.uploader ?: "",
+            artist = artist,
+            album = artist,
             artworkUrl = thumbnail,
-            duration = video.duration.toLong() * 1000,
+            duration = video.duration * 1000L,
             source = TrackSource.PIPED
         )
     }
 
     private fun mapInvidiousVideo(video: InvidiousVideo): Track {
         val videoId = video.videoId
-        val thumbnail = video.thumbnails?.maxByOrNull { it.width * it.height }?.url
-            ?: "https://img.youtube.com/vi/${videoId}/maxresdefault.jpg"
+        val thumbnail = (video.videoThumbnails ?: video.thumbnails)
+            ?.maxByOrNull { it.width * it.height }
+            ?.url
+            ?: "https://img.youtube.com/vi/$videoId/hqdefault.jpg"
+        val artist = video.author.orEmpty().ifBlank { "YouTube" }
 
         return Track(
-            id = "invidious_${videoId}",
+            id = "invidious_$videoId",
             title = video.title,
-            artist = video.author,
-            album = "",
+            artist = artist,
+            album = artist,
             artworkUrl = thumbnail,
-            duration = video.lengthSeconds.toLong() * 1000,
+            duration = video.lengthSeconds.toLong() * 1000L,
             source = TrackSource.INVIDIOUS
         )
     }
 
     private fun mapJioSaavnSong(song: JioSaavnSong): Track {
-        val artworkUrl = song.image?.firstOrNull { it.quality == "500x500" || it.quality == "150x150" }?.url
-            ?: song.image?.firstOrNull()?.url
+        val artworkUrl = song.image
+            ?.firstOrNull { it.quality == "500x500" }?.let { it.url ?: it.link }
+            ?: song.image?.lastOrNull()?.let { it.url ?: it.link }
             ?: ""
 
-        val downloadUrl = song.downloadUrl?.firstOrNull { it.quality == "320kbps" || it.quality == "160kbps" }?.url
-            ?: song.downloadUrl?.firstOrNull()?.url
+        val downloadUrl = song.downloadUrl
+            ?.firstOrNull { it.quality == "320kbps" }?.let { it.url ?: it.link }
+            ?: song.downloadUrl?.lastOrNull()?.let { it.url ?: it.link }
             ?: song.mediaUrl
+
+        val artistName = song.primaryArtists?.takeIf { it.isNotBlank() }
+            ?: song.artists?.primary?.mapNotNull { it.name }?.joinToString(", ")
+            ?: ""
 
         return Track(
             id = "jiosaavn_${song.id}",
-            title = song.name,
-            artist = song.primaryArtists,
-            album = song.album?.name ?: "",
+            title = song.name ?: song.title ?: "",
+            artist = artistName,
+            album = song.album?.name.orEmpty(),
             artworkUrl = artworkUrl,
-            duration = (song.duration ?: 0).toLong() * 1000,
+            duration = (song.duration ?: 0).toLong() * 1000L,
+            streamUrl = downloadUrl,
             downloadUrl = downloadUrl,
             source = TrackSource.JIOSAAVN,
             isExplicit = (song.explicitContent ?: 0) == 1
         )
     }
+
+    private fun extractYouTubeId(url: String): String {
+        if (url.contains("v=")) {
+            return url.substringAfter("v=").substringBefore("&")
+        }
+        return url.substringAfterLast("/").substringBefore("?")
+    }
+}
+
+private val LRC_LINE_REGEX = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]\s*(.*)""")
+
+fun parseLrcLyrics(syncedLyrics: String?, plainLyrics: String?): List<LyricLine> {
+    if (!syncedLyrics.isNullOrBlank()) {
+        val parsed = syncedLyrics.lines().mapNotNull { rawLine ->
+            val match = LRC_LINE_REGEX.find(rawLine.trim()) ?: return@mapNotNull null
+            val minutes = match.groupValues[1].toLongOrNull() ?: 0L
+            val seconds = match.groupValues[2].toLongOrNull() ?: 0L
+            val fracStr = match.groupValues[3]
+            val millis = when (fracStr.length) {
+                0 -> 0L
+                1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
+                2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
+                else -> fracStr.take(3).toLongOrNull() ?: 0L
+            }
+            val timestamp = (minutes * 60L + seconds) * 1000L + millis
+            LyricLine(timestamp = timestamp, text = match.groupValues[4].trim())
+        }.sortedBy { it.timestamp }
+
+        if (parsed.isNotEmpty()) return parsed
+    }
+
+    if (!plainLyrics.isNullOrBlank()) {
+        return plainLyrics.lines()
+            .mapIndexed { index, line -> LyricLine(timestamp = index * 3000L, text = line.trim()) }
+    }
+
+    return emptyList()
 }

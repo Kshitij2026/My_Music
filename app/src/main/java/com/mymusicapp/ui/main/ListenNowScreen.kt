@@ -4,114 +4,133 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.mymusicapp.data.model.Track
-import com.mymusicapp.ui.components.CommonComponents.AlbumItem
-import com.mymusicapp.ui.components.CommonComponents.HorizontalAlbumList
-import com.mymusicapp.ui.components.CommonComponents.HorizontalTrackList
-import com.mymusicapp.ui.components.CommonComponents.SectionHeader
-import com.mymusicapp.ui.player.MediaPlaybackService
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mymusicapp.ui.components.AlbumItem
+import com.mymusicapp.ui.components.HorizontalAlbumList
+import com.mymusicapp.ui.components.HorizontalTrackList
+import com.mymusicapp.ui.components.SectionHeader
 import com.mymusicapp.ui.player.PlayerViewModel
-import coil3.compose.AsyncImage
-import kotlinx.coroutines.launch
+import java.util.Calendar
 
 @Composable
 fun ListenNowScreen(
-    viewModel: MainViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
-    playerViewModel: PlayerViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
-    onTabSelected: () -> Unit
+    viewModel: MainViewModel,
+    playerViewModel: PlayerViewModel,
+    onMoodClick: (String) -> Unit = {},
+    onNavigateToLibrary: () -> Unit = {}
 ) {
-    val listenNowTracks = viewModel.listenNowTracks.collectAsStateWithLifecycle()
-    val currentTrack = playerViewModel.currentTrack.collectAsStateWithLifecycle()
-    val playbackState = playerViewModel.playbackState.collectAsStateWithLifecycle()
-    val isPlaying = playbackState.value == MediaPlaybackService.PlaybackState.PLAYING
+    val listenNowTracks by viewModel.listenNowTracks.collectAsStateWithLifecycle()
+    val newReleases by viewModel.newReleases.collectAsStateWithLifecycle()
+    val recentlyPlayed by viewModel.recentlyPlayed.collectAsStateWithLifecycle()
+    val isLoadingHome by viewModel.isLoadingHome.collectAsStateWithLifecycle()
 
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = 120.dp) // Space for mini player
-        ) {
-            // Header
-            ListenNowHeader()
+    Column(modifier = Modifier.fillMaxSize()) {
+        ListenNowHeader()
 
-            // Content
+        if (isLoadingHome && listenNowTracks.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            }
+        } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 24.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp)
             ) {
-                // Recently Played Section
-                if (listenNowTracks.value.isNotEmpty()) {
+                if (recentlyPlayed.isNotEmpty()) {
                     item {
-                        SectionHeader(
-                            title = "Recently Played",
-                            onSeeAllClick = { /* Navigate to recently played */ }
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionHeader(
+                                title = "Recently Played",
+                                onSeeAllClick = onNavigateToLibrary
+                            )
+                            HorizontalTrackList(
+                                tracks = recentlyPlayed.take(10),
+                                playerViewModel = playerViewModel
+                            )
+                        }
                     }
+                }
+
+                if (listenNowTracks.isNotEmpty()) {
                     item {
-                        HorizontalTrackList(
-                            tracks = listenNowTracks.value.take(10),
-                            playerViewModel = playerViewModel
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionHeader(
+                                title = "Top Picks For You",
+                                onSeeAllClick = { onMoodClick("top hits") }
+                            )
+                            HorizontalTrackList(
+                                tracks = listenNowTracks.take(12),
+                                playerViewModel = playerViewModel
+                            )
+                        }
+                    }
+                } else {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Could not load tracks right now",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(onClick = { viewModel.refreshHome() }) {
+                                Text("Retry")
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SectionHeader(title = "Made For You")
+                        HorizontalAlbumList(
+                            albums = getCuratedMixes(),
+                            onClick = { album -> onMoodClick(album.query) }
                         )
                     }
                 }
 
-                // Made For You Section
-                item {
-                    SectionHeader(
-                        title = "Made For You",
-                        onSeeAllClick = { /* Navigate to personalized */ }
-                    )
-                }
-                item {
-                    HorizontalAlbumList(
-                        albums = getMockAlbums(),
-                        onClick = { /* Navigate to album */ }
-                    )
-                }
-
-                // New Releases Section
-                item {
-                    SectionHeader(
-                        title = "New Releases",
-                        onSeeAllClick = { /* Navigate to new releases */ }
-                    )
-                }
-                item {
-                    HorizontalTrackList(
-                        tracks = listenNowTracks.value.drop(10).take(10),
-                        playerViewModel = playerViewModel
-                    )
+                val releaseList = newReleases.ifEmpty { listenNowTracks.drop(12).take(12) }
+                if (releaseList.isNotEmpty()) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionHeader(
+                                title = "New Releases",
+                                onSeeAllClick = { onMoodClick("new releases") }
+                            )
+                            HorizontalTrackList(
+                                tracks = releaseList,
+                                playerViewModel = playerViewModel
+                            )
+                        }
+                    }
                 }
             }
-        }
-
-        // Mini Player
-        if (currentTrack.value != null) {
-            MiniPlayer(
-                track = currentTrack.value!!,
-                isPlaying = isPlaying,
-                onPlayPauseClick = { playerViewModel.playPause() },
-                onNextClick = { playerViewModel.playNext() },
-                onExpandClick = { /* Navigate to full player */ }
-            )
         }
     }
 }
@@ -121,24 +140,24 @@ fun ListenNowHeader() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Text(
             text = "Listen Now",
-            style = androidx.compose.material3.MaterialTheme.typography.displaySmall,
+            style = MaterialTheme.typography.displaySmall,
             fontWeight = FontWeight.Bold
         )
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 4.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = "Good ${getTimeOfDay()}",
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
 
 private fun getTimeOfDay(): String {
-    val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     return when {
         hour < 12 -> "Morning"
         hour < 17 -> "Afternoon"
@@ -147,11 +166,11 @@ private fun getTimeOfDay(): String {
     }
 }
 
-private fun getMockAlbums(): List<AlbumItem> {
+private fun getCuratedMixes(): List<AlbumItem> {
     return listOf(
-        AlbumItem("1", "Chill Vibes", "Relaxing playlist", "mipmap://ic_album_placeholder"),
-        AlbumItem("2", "Workout Mix", "High energy beats", "mipmap://ic_album_placeholder"),
-        AlbumItem("3", "Focus Flow", "Deep concentration", "mipmap://ic_album_placeholder"),
-        AlbumItem("4", "Evening Unwind", "Calm atmosphere", "mipmap://ic_album_placeholder")
+        AlbumItem("1", "Chill Vibes", "Relaxing mix", "", "chill lofi"),
+        AlbumItem("2", "Workout Mix", "High energy beats", "", "workout hits"),
+        AlbumItem("3", "Focus Flow", "Deep concentration", "", "instrumental focus"),
+        AlbumItem("4", "Evening Unwind", "Calm acoustic", "", "acoustic evening")
     )
 }

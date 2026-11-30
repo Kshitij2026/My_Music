@@ -1,18 +1,22 @@
 package com.mymusicapp.ui.main
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.mymusicapp.data.model.PlaylistEntity
 import com.mymusicapp.data.model.Track
 import com.mymusicapp.data.repository.MusicRepository
+import com.mymusicapp.data.repository.Result
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class MainViewModel(
     private val repository: MusicRepository
 ) : ViewModel() {
 
-    // UI State
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery
 
@@ -25,72 +29,134 @@ class MainViewModel(
     private val _searchError = MutableStateFlow<String?>(null)
     val searchError: StateFlow<String?> = _searchError
 
+    private val _recentSearches = MutableStateFlow<List<String>>(
+        listOf("Taylor Swift", "The Weeknd", "Arijit Singh", "Billie Eilish")
+    )
+    val recentSearches: StateFlow<List<String>> = _recentSearches
+
     private val _selectedTab = MutableStateFlow(0)
     val selectedTab: StateFlow<Int> = _selectedTab
 
-    // Listen Now data
     private val _listenNowTracks = MutableStateFlow<List<Track>>(emptyList())
     val listenNowTracks: StateFlow<List<Track>> = _listenNowTracks
 
-    // Browse data
+    private val _newReleases = MutableStateFlow<List<Track>>(emptyList())
+    val newReleases: StateFlow<List<Track>> = _newReleases
+
+    private val _isLoadingHome = MutableStateFlow(false)
+    val isLoadingHome: StateFlow<Boolean> = _isLoadingHome
+
     private val _browseCategories = MutableStateFlow<List<BrowseCategory>>(emptyList())
     val browseCategories: StateFlow<List<BrowseCategory>> = _browseCategories
+
+    private val _categoryTracks = MutableStateFlow<Map<String, List<Track>>>(emptyMap())
+    val categoryTracks: StateFlow<Map<String, List<Track>>> = _categoryTracks
+
+    val downloadedTracks: StateFlow<List<Track>> = repository.getDownloadedTracks()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val playlists: StateFlow<List<PlaylistEntity>> = repository.getAllPlaylists()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val favoriteTracks: StateFlow<List<Track>> = repository.getFavoriteTracks()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val recentlyPlayed: StateFlow<List<Track>> = repository.getRecentlyPlayedTracks()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
         loadInitialData()
     }
 
     private fun loadInitialData() {
-        // Load listen now recommendations
-        viewModelScope.launch {
-            // In a real app, this would fetch personalized recommendations
-            // For now, load some trending/popular tracks
-            loadTrendingTracks()
-        }
-
-        // Load browse categories
         _browseCategories.value = getDefaultCategories()
+        loadTrendingTracks()
+        loadBrowseCategoryPreviews()
+    }
+
+    fun refreshHome() {
+        loadTrendingTracks()
     }
 
     private fun loadTrendingTracks() {
-        _isSearching.value = true
+        _isLoadingHome.value = true
         viewModelScope.launch {
-            val result = repository.searchTracks("trending 2024", 20)
-            _isSearching.value = false
-            when (result) {
-                is com.mymusicapp.data.repository.Result.Success -> {
-                    _listenNowTracks.value = result.data
-                }
-                is com.mymusicapp.data.repository.Result.Failure -> {
-                    _searchError.value = result.exception.message
+            val trendingResult = repository.getTrendingTracks(25)
+            val newReleasesResult = repository.searchTracks("new music hits", 15)
+            _isLoadingHome.value = false
+
+            if (trendingResult is Result.Success) {
+                _listenNowTracks.value = trendingResult.value
+            }
+            if (newReleasesResult is Result.Success) {
+                _newReleases.value = newReleasesResult.value
+            }
+        }
+    }
+
+    private fun loadBrowseCategoryPreviews() {
+        viewModelScope.launch {
+            _browseCategories.value.take(4).forEach { category ->
+                launch {
+                    val result = repository.searchTracks(category.query, 10)
+                    if (result is Result.Success && result.value.isNotEmpty()) {
+                        _categoryTracks.value = _categoryTracks.value + (category.id to result.value)
+                    }
                 }
             }
         }
     }
 
+    fun loadCategoryTracks(category: BrowseCategory) {
+        if (_categoryTracks.value.containsKey(category.id)) return
+        viewModelScope.launch {
+            val result = repository.searchTracks(category.query, 15)
+            if (result is Result.Success) {
+                _categoryTracks.value = _categoryTracks.value + (category.id to result.value)
+            }
+        }
+    }
+
     fun search(query: String) {
-        if (query.trim().isEmpty()) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
             _searchResults.value = emptyList()
+            _searchError.value = null
             return
         }
 
         _searchQuery.value = query
         _isSearching.value = true
         _searchError.value = null
+        _recentSearches.value = (listOf(trimmed) + _recentSearches.value.filterNot {
+            it.equals(trimmed, ignoreCase = true)
+        }).take(10)
 
         viewModelScope.launch {
-            val result = repository.searchTracks(query)
+            val result = repository.searchTracks(trimmed)
             _isSearching.value = false
             when (result) {
-                is com.mymusicapp.data.repository.Result.Success -> {
-                    _searchResults.value = result.data
+                is Result.Success -> {
+                    _searchResults.value = result.value
                 }
-                is com.mymusicapp.data.repository.Result.Failure -> {
-                    _searchError.value = result.exception.message
+                is Result.Failure -> {
+                    _searchError.value = result.exception.message ?: "Search failed"
                     _searchResults.value = emptyList()
                 }
             }
         }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+        if (query.isBlank()) {
+            _searchResults.value = emptyList()
+            _searchError.value = null
+        }
+    }
+
+    fun clearRecentSearches() {
+        _recentSearches.value = emptyList()
     }
 
     fun setSelectedTab(index: Int) {
@@ -103,6 +169,31 @@ class MainViewModel(
         _searchError.value = null
     }
 
+    fun createPlaylist(name: String, description: String = "") {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            repository.createPlaylist(name.trim(), description.trim(), "")
+        }
+    }
+
+    fun deletePlaylist(playlistId: Long) {
+        viewModelScope.launch {
+            repository.deletePlaylist(playlistId)
+        }
+    }
+
+    fun toggleFavorite(track: Track) {
+        viewModelScope.launch {
+            repository.toggleFavorite(track)
+        }
+    }
+
+    fun downloadTrack(track: Track) {
+        viewModelScope.launch {
+            repository.startDownload(track)
+        }
+    }
+
     data class BrowseCategory(
         val id: String,
         val title: String,
@@ -113,14 +204,26 @@ class MainViewModel(
 
     private fun getDefaultCategories(): List<BrowseCategory> {
         return listOf(
-            BrowseCategory("pop", "Pop", "Top hits and new releases", "", "pop"),
-            BrowseCategory("rock", "Rock", "Classic and modern rock", "", "rock"),
-            BrowseCategory("hiphop", "Hip Hop", "Rap and hip hop essentials", "", "hip hop"),
-            BrowseCategory("electronic", "Electronic", "EDM, house, and more", "", "electronic"),
-            BrowseCategory("indie", "Indie", "Independent artists", "", "indie"),
-            BrowseCategory("rnb", "R&B", "Soul and R&B classics", "", "r&b"),
-            BrowseCategory("country", "Country", "Country hits", "", "country"),
-            BrowseCategory("latin", "Latin", "Latin music worldwide", "", "latin")
+            BrowseCategory("pop", "Pop", "Top hits and new releases", "", "pop hits"),
+            BrowseCategory("rock", "Rock", "Classic and modern rock", "", "rock anthems"),
+            BrowseCategory("hiphop", "Hip-Hop", "Rap and hip-hop essentials", "", "hip hop"),
+            BrowseCategory("electronic", "Electronic", "EDM, house, and chill", "", "electronic dance"),
+            BrowseCategory("indie", "Indie", "Independent artists", "", "indie music"),
+            BrowseCategory("rnb", "R&B & Soul", "Soul and R&B classics", "", "r&b soul"),
+            BrowseCategory("bollywood", "Bollywood", "Hindi hits and melodies", "", "arijit singh hindi"),
+            BrowseCategory("latin", "Latin", "Latin music worldwide", "", "latin hits")
         )
+    }
+}
+
+class MainViewModelFactory(
+    private val repository: MusicRepository
+) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        if (modelClass.isAssignableFrom(MainViewModel::class.java)) {
+            return MainViewModel(repository) as T
+        }
+        throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }
 }
