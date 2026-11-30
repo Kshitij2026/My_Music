@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Apple Music Color Palette -->
+    <!-- Dark Theme (OLED) -->
+    <color name="apple_music_red">#FA243C</color>
+    <color name="apple_music_red_light">#FF4559</color>
+    <color name="apple_music_red_dark">#C81E31</color>
+
+    <!-- Dark theme surfaces -->
+    <color name="surface_dark_primary">#000000</color>
+    <color name="surface_dark_secondary">#121212</color>
+    <color name="surface_dark_tertiary">#1C1C1C</color>
+    <color name="surface_dark_elevated">#282828</color>
+    <color name="surface_dark_overlay">#333333</color>
+
+    <!-- Light theme surfaces -->
+    <color name="surface_light_primary">#FFFFFF</color>
+    <color name="surface_light_secondary">#F5F5F7</color>
+    <color name="surface_light_tertiary">#E8E8ED</color>
+    <color name="surface_light_elevated">#FFFFFF</color>
+    <color name="surface_light_overlay">#D1D1D6</color>
+
+    <!-- Text colors -->
+    <color name="text_dark_primary">#FFFFFF</color>
+    <color name="text_dark_secondary">#98989D</color>
+    <color name="text_dark_tertiary">#6E6E73</color>
+    <color name="text_dark_inverse">#000000</color>
+
+    <color name="text_light_primary">#1D1D1F</color>
+    <color name="text_light_secondary">#6E6E73</color>
+    <color name="text_light_tertiary">#86868B</color>
+    <color name="text_light_inverse">#FFFFFF</color>
+
+    <!-- Semantic colors -->
+    <color name="error">#FF453A</color>
+    <color name="success">#30D158</color>
+    <color name="warning">#FF9F0A</color>
+
+    <!-- Frosted glass -->
+    <color name="frosted_glass_dark">#BF000000</color>
+    <color name="frosted_glass_light">#BFEBEBF5</color>
+    <color name="frosted_glass_border_dark">#33FFFFFF</color>
+    <color name="frosted_glass_border_light">#33000000</color>
+
+    <!-- Divider -->
+    <color name="divider_dark">#2C2C2E</color>
+    <color name="divider_light">#D1D1D6</color>
+
+    <!-- Accent overlay -->
+    <color name="accent_overlay">#20FA243C</color>
+</resources>
