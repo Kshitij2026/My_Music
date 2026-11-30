@@ -295,14 +295,16 @@ fun PlaylistCard(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Playlist Artwork (use first track or placeholder)
-            AsyncImage(
-                model = playlist.artworkUrl,
-                contentDescription = playlist.name,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(androidx.compose.material3.MaterialTheme.shapes.medium)
-            )
+            playlist.artworkUrl?.let {
+                AsyncImage(
+                    model = it,
+                    contentDescription = playlist.name,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(androidx.compose.material3.MaterialTheme.shapes.medium)
+                )
+            }
 
             androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 8.dp))
 

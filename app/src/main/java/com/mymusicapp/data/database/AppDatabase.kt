@@ -21,7 +21,7 @@ import com.mymusicapp.data.model.TrackEntity
     version = Constants.DATABASE_VERSION,
     exportSchema = false
 )
-@TypeConverters(com.mymusicapp.data.model.TypeConverters::class)
+@TypeConverters(TypeConverters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun trackDao(): TrackDao
     abstract fun downloadDao(): DownloadDao

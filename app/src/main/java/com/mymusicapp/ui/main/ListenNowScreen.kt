@@ -322,12 +322,7 @@ data class AlbumItem(
 )
 
 private fun getMockAlbums(): List<AlbumItem> {
-    return listOf(
-        AlbumItem("1", "Chill Vibes", "Playlist • 50 songs", "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/7a/3b/2c/7a3b2c8d-1a2b-3c4d-5e6f-7a8b9c0d1e2f/cover.jpg/600x600bb.jpg"),
-        AlbumItem("2", "Workout Mix", "Playlist • 40 songs", "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/7a/3b/2c/7a3b2c8d-1a2b-3c4d-5e6f-7a8b9c0d1e2f/cover.jpg/600x600bb.jpg"),
-        AlbumItem("3", "Focus Flow", "Playlist • 60 songs", "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/7a/3b/2c/7a3b2c8d-1a2b-3c4d-5e6f-7a8b9c0d1e2f/cover.jpg/600x600bb.jpg"),
-        AlbumItem("4", "Throwback Hits", "Playlist • 100 songs", "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/7a/3b/2c/7a3b2c8d-1a2b-3c4d-5e6f-7a8b9c0d1e2f/cover.jpg/600x600bb.jpg")
-    )
+    return emptyList()
 }
 
 private fun getTimeOfDay(): String {

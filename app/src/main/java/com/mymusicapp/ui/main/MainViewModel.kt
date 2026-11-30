@@ -113,14 +113,14 @@ class MainViewModel(
 
     private fun getDefaultCategories(): List<BrowseCategory> {
         return listOf(
-            BrowseCategory("pop", "Pop", "Top hits and new releases", "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/7a/3b/2c/7a3b2c8d-1a2b-3c4d-5e6f-7a8b9c0d1e2f/cover.jpg/600x600bb.jpg", "pop"),
-            BrowseCategory("rock", "Rock", "Classic and modern rock", "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/7a/3b/2c/7a3b2c8d-1a2b-3c4d-5e6f-7a8b9c0d1e2f/cover.jpg/600x600bb.jpg", "rock"),
-            BrowseCategory("hiphop", "Hip Hop", "Rap and hip hop essentials", "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/7a/3b/2c/7a3b2c8d-1a2b-3c4d-5e6f-7a8b9c0d1e2f/cover.jpg/600x600bb.jpg", "hip hop"),
-            BrowseCategory("electronic", "Electronic", "EDM, house, and more", "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/7a/3b/2c/7a3b2c8d-1a2b-3c4d-5e6f-7a8b9c0d1e2f/cover.jpg/600x600bb.jpg", "electronic"),
-            BrowseCategory("indie", "Indie", "Independent artists", "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/7a/3b/2c/7a3b2c8d-1a2b-3c4d-5e6f-7a8b9c0d1e2f/cover.jpg/600x600bb.jpg", "indie"),
-            BrowseCategory("rnb", "R&B", "Soul and R&B classics", "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/7a/3b/2c/7a3b2c8d-1a2b-3c4d-5e6f-7a8b9c0d1e2f/cover.jpg/600x600bb.jpg", "r&b"),
-            BrowseCategory("country", "Country", "Country hits", "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/7a/3b/2c/7a3b2c8d-1a2b-3c4d-5e6f-7a8b9c0d1e2f/cover.jpg/600x600bb.jpg", "country"),
-            BrowseCategory("latin", "Latin", "Latin music worldwide", "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/7a/3b/2c/7a3b2c8d-1a2b-3c4d-5e6f-7a8b9c0d1e2f/cover.jpg/600x600bb.jpg", "latin")
+            BrowseCategory("pop", "Pop", "Top hits and new releases", "", "pop"),
+            BrowseCategory("rock", "Rock", "Classic and modern rock", "", "rock"),
+            BrowseCategory("hiphop", "Hip Hop", "Rap and hip hop essentials", "", "hip hop"),
+            BrowseCategory("electronic", "Electronic", "EDM, house, and more", "", "electronic"),
+            BrowseCategory("indie", "Indie", "Independent artists", "", "indie"),
+            BrowseCategory("rnb", "R&B", "Soul and R&B classics", "", "r&b"),
+            BrowseCategory("country", "Country", "Country hits", "", "country"),
+            BrowseCategory("latin", "Latin", "Latin music worldwide", "", "latin")
         )
     }
 }

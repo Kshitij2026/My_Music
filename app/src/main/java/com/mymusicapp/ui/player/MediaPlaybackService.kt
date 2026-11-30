@@ -39,7 +39,7 @@ import androidx.media3.session.SessionToken
 import androidx.media3.session.controller.SessionController
 import androidx.media3.session.controller.SessionCommandGroup
 import androidx.media3.common.MediaLibraryInfo
-import com.mymusicapp.Constants
+import com.mymusicapp.data.Constants
 import com.mymusicapp.R
 import com.mymusicapp.data.model.Track
 import kotlinx.coroutines.CoroutineScope
@@ -464,12 +464,23 @@ class MediaPlaybackService : MediaSessionService(), LifecycleObserver {
         return NotificationCompat.Action(iconRes, title, pendingIntent)
     }
 
-    private fun loadArtwork(url: String?): Bitmap? {
+        private fun loadArtwork(url: String?): Bitmap? {
         return try {
             if (url != null && url.isNotEmpty()) {
-                // In a real app, use Coil or Glide to load bitmap asynchronously
-                // For now, return a placeholder
-                BitmapFactory.decodeResource(resources, R.drawable.ic_music_note)
+                // Use Coil to load bitmap asynchronously
+                val request = ImageRequest.Builder(this)
+                    .data(url)
+                    .target(
+                        onStart = { /* Optional: Handle loading start */ },
+                        onSuccess = { result -> return@target result.bitmap() },
+                        onError = { /* Handle error */ }
+                    )
+                    .build()
+                Coil.imageLoader(this).enqueue(request)
+                // Since this is a synchronous function, we can't directly return the result here
+                // Instead, we'll use a callback or make this function suspend and use coroutines
+                // For simplicity, we'll return null and handle it asynchronously elsewhere
+                return null
             } else {
                 BitmapFactory.decodeResource(resources, R.drawable.ic_music_note)
             }

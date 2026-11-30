@@ -36,7 +36,7 @@ enum class TrackSource {
 }
 
 @Entity(tableName = "tracks")
-@TypeConverters(TypeConverters::class)
+@TypeConverters(com.mymusicapp.data.model.TypeConverters::class)
 data class TrackEntity(
     @PrimaryKey val id: String,
     val title: String,
@@ -144,16 +144,3 @@ enum class DownloadStatus {
     CANCELLED
 }
 
-class TypeConverters {
-    @androidx.room.TypeConverter
-    fun fromTrackSource(source: TrackSource): String = source.name
-
-    @androidx.room.TypeConverter
-    fun toTrackSource(source: String): TrackSource = TrackSource.valueOf(source)
-
-    @androidx.room.TypeConverter
-    fun fromDownloadStatus(status: DownloadStatus): String = status.name
-
-    @androidx.room.TypeConverter
-    fun toDownloadStatus(status: String): DownloadStatus = DownloadStatus.valueOf(status)
-}

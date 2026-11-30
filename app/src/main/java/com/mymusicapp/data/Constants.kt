@@ -56,7 +56,7 @@ object Constants {
     const val NOTIFICATION_CHANNEL_ID = "media_playback"
     const val NOTIFICATION_CHANNEL_NAME = "Media Playback"
     const val NOTIFICATION_ID = 1001
-    const val FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK = "mediaPlayback"
+    const val FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
 
     // Keys for SharedPreferences
     const val PREF_THEME_MODE = "theme_mode"
