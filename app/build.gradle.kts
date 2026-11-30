@@ -60,7 +60,8 @@ android {
 }
 
 dependencies {
-    // Core Android & Compose
+    // Material Components for XML themes
+    implementation("com.google.android.material:material:1.12.0")
     val composeBom = platform("androidx.compose:compose-bom:2024.06.00")
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.9.0")
