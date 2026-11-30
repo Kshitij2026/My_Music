@@ -85,7 +85,6 @@ dependencies {
 
     // Image loading
     implementation("io.coil-kt:coil-compose:2.5.0")
-    implementation("io.coil-kt:coil-network-okhttp:2.5.0")
 
     // Room Database
     val roomVersion = "2.6.1"
