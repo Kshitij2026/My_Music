@@ -1,18 +1,14 @@
 package com.mymusicapp.ui.main
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -20,15 +16,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.mymusicapp.R
 import com.mymusicapp.data.model.Track
+import com.mymusicapp.ui.components.CommonComponents.CategoryCard
+import com.mymusicapp.ui.components.CommonComponents.EmptyLibraryState
+import com.mymusicapp.ui.components.CommonComponents.HorizontalPlaylistList
+import com.mymusicapp.ui.components.CommonComponents.HorizontalTrackList
+import com.mymusicapp.ui.components.CommonComponents.LibrarySectionHeader
+import com.mymusicapp.ui.components.CommonComponents.LibraryHeader
+import com.mymusicapp.ui.components.CommonComponents.PlaylistCard
+import com.mymusicapp.ui.components.CommonComponents.SectionHeader
+import com.mymusicapp.ui.components.CommonComponents.TrackCard
 import com.mymusicapp.ui.player.MediaPlaybackService
 import com.mymusicapp.ui.player.PlayerViewModel
 import coil3.compose.AsyncImage
@@ -63,7 +65,7 @@ fun LibraryScreen(
             // Content
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp, 0.dp, 16.dp, 24.dp),
+                contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 24.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp)
             ) {
                 // Downloaded Music Section
@@ -105,7 +107,7 @@ fun LibraryScreen(
                     item {
                         HorizontalPlaylistList(
                             playlists = playlists.value,
-                            playerViewModel = playerViewModel
+                            onClick = { /* Navigate to playlist */ }
                         )
                     }
                 } else {
@@ -212,212 +214,9 @@ fun LibrarySectionHeader(
     count: Int,
     onSeeAllClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column {
-            Text(
-                text = title,
-                style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "$count items",
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        androidx.compose.material3.TextButton(onClick = onSeeAllClick) {
-            Text("See All", style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
-        }
-    }
-}
-
-@Composable
-fun HorizontalTrackList(
-    tracks: List<Track>,
-    playerViewModel: PlayerViewModel
-) {
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp)
-    ) {
-        items(tracks) { track ->
-            TrackCard(
-                track = track,
-                onClick = { playerViewModel.playTrack(track, tracks, tracks.indexOf(track)) },
-                onPlayClick = { playerViewModel.playTrack(track, tracks, tracks.indexOf(track)) }
-            )
-        }
-    }
-}
-
-@Composable
-fun HorizontalPlaylistList(
-    playlists: List<com.mymusicapp.data.database.PlaylistEntity>,
-    playerViewModel: PlayerViewModel
-) {
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp)
-    ) {
-        items(playlists) { playlist ->
-            PlaylistCard(
-                playlist = playlist,
-                onClick = { /* Navigate to playlist */ }
-            )
-        }
-    }
-}
-
-@Composable
-fun PlaylistCard(
-    playlist: com.mymusicapp.data.database.PlaylistEntity,
-    onClick: () -> Unit
-) {
-    val cardWidth = 160.dp
-
-    Card(
-        modifier = Modifier
-            .width(cardWidth)
-            .fillMaxHeight()
-            .clickable { onClick() },
-        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 0.dp),
-        colors = androidx.compose.material3.CardDefaults.cardColors(
-            containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer
-        ),
-        shape = androidx.compose.material3.MaterialTheme.shapes.medium
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Playlist Artwork (use first track or placeholder)
-            playlist.artworkUrl?.let {
-                AsyncImage(
-                    model = it,
-                    contentDescription = playlist.name,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .clip(androidx.compose.material3.MaterialTheme.shapes.medium)
-                )
-            }
-
-            androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 8.dp))
-
-            Text(
-                text = playlist.name,
-                style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
-            )
-
-            Text(
-                text = "${playlist.trackCount} songs",
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, bottom = 8.dp)
-            )
-        }
-    }
-}
-
-@Composable
-fun TrackCard(
-    track: Track,
-    onClick: () -> Unit,
-    onPlayClick: () -> Unit
-) {
-    val cardWidth = 160.dp
-
-    Card(
-        modifier = Modifier
-            .width(cardWidth)
-            .fillMaxHeight()
-            .clickable { onClick() },
-        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 0.dp),
-        colors = androidx.compose.material3.CardDefaults.cardColors(
-            containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer
-        ),
-        shape = androidx.compose.material3.MaterialTheme.shapes.medium
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            AsyncImage(
-                model = track.artworkUrl,
-                contentDescription = track.title,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(androidx.compose.material3.MaterialTheme.shapes.medium)
-            )
-
-            androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 8.dp))
-
-            Text(
-                text = track.title,
-                style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
-            )
-
-            Text(
-                text = track.artist,
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, bottom = 8.dp)
-            )
-        }
-    }
-}
-
-@Composable
-fun EmptyLibraryState(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Icon(
-            icon,
-            contentDescription = title,
-            modifier = Modifier.size(48.dp),
-            tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-        )
-        Text(
-            text = title,
-            style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = subtitle,
-            style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-            textAlign = androidx.compose.ui.text.TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 32.dp)
-        )
-    }
+    SectionHeader(
+        title = title,
+        count = count,
+        onSeeAllClick = onSeeAllClick
+    )
 }

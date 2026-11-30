@@ -33,11 +33,11 @@ import androidx.media3.exoplayer.trackselection.MappingTrackSelector
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
-import androidx.media3.session.SessionCommandGroup
 import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import androidx.media3.session.controller.SessionController
-import androidx.media3.session.controller.SessionCommandGroup
+import coil3.image.BitmapCallback
+import coil3.image.ImageLoader
 import androidx.media3.common.MediaLibraryInfo
 import com.mymusicapp.data.Constants
 import com.mymusicapp.R
@@ -205,17 +205,17 @@ class MediaPlaybackService : MediaSessionService(), LifecycleObserver {
                 }
             })
             .setSessionCommandGroup(
-                SessionCommandGroup(
-                    SessionCommand.COMMAND_CODE_PLAY,
-                    SessionCommand.COMMAND_CODE_PAUSE,
-                    SessionCommand.COMMAND_CODE_SEEK_TO,
-                    SessionCommand.COMMAND_CODE_SKIP_TO_NEXT,
-                    SessionCommand.COMMAND_CODE_SKIP_TO_PREVIOUS,
-                    SessionCommand.COMMAND_CODE_SET_SHUFFLE_MODE,
-                    SessionCommand.COMMAND_CODE_SET_REPEAT_MODE,
-                    SessionCommand.COMMAND_CODE_ADD_MEDIA_ITEM,
-                    SessionCommand.COMMAND_CODE_REMOVE_MEDIA_ITEM
-                )
+                SessionCommandGroup.builder()
+                    .setPlay(SessionCommand.COMMAND_CODE_PLAY)
+                    .setPause(SessionCommand.COMMAND_CODE_PAUSE)
+                    .setSeekTo(SessionCommand.COMMAND_CODE_SEEK_TO)
+                    .setSkipToNext(SessionCommand.COMMAND_CODE_SKIP_TO_NEXT)
+                    .setSkipToPrevious(SessionCommand.COMMAND_CODE_SKIP_TO_PREVIOUS)
+                    .setShuffleModeEnabled(SessionCommand.COMMAND_CODE_SET_SHUFFLE_MODE)
+                    .setRepeatMode(SessionCommand.COMMAND_CODE_SET_REPEAT_MODE)
+                    .setAddMediaItem(SessionCommand.COMMAND_CODE_ADD_MEDIA_ITEM)
+                    .setRemoveMediaItem(SessionCommand.COMMAND_CODE_REMOVE_MEDIA_ITEM)
+                    .build()
             )
             .build()
     }
@@ -235,7 +235,7 @@ class MediaPlaybackService : MediaSessionService(), LifecycleObserver {
     }
 
     override fun onGetSession(sessionController: SessionController): SessionResult {
-        return SessionResult(SessionResult.RESULT_SUCCESS, mediaSession?.sessionToken)
+        return SessionResult.ResultSuccess.mediaSessionToken(mediaSession?.sessionToken ?: SessionToken.Builder(sessionController, ComponentName(this, MediaPlaybackService::class.java)).build())
     }
 
     // Public API
@@ -430,7 +430,7 @@ class MediaPlaybackService : MediaSessionService(), LifecycleObserver {
             .setContentTitle(track?.title ?: getString(R.string.app_name))
             .setContentText(track?.artist ?: "")
             .setSubText(track?.album ?: "")
-            .setLargeIcon(loadArtwork(track?.artworkUrl))
+            .setLargeIcon(loadArtworkSynchronous(track?.artworkUrl))
             .setOngoing(isPlaying)
             .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -464,29 +464,50 @@ class MediaPlaybackService : MediaSessionService(), LifecycleObserver {
         return NotificationCompat.Action(iconRes, title, pendingIntent)
     }
 
-        private fun loadArtwork(url: String?): Bitmap? {
-        return try {
-            if (url != null && url.isNotEmpty()) {
-                // Use Coil to load bitmap asynchronously
-                val request = ImageRequest.Builder(this)
-                    .data(url)
-                    .target(
-                        onStart = { /* Optional: Handle loading start */ },
-                        onSuccess = { result -> return@target result.bitmap() },
-                        onError = { /* Handle error */ }
-                    )
-                    .build()
-                Coil.imageLoader(this).enqueue(request)
-                // Since this is a synchronous function, we can't directly return the result here
-                // Instead, we'll use a callback or make this function suspend and use coroutines
-                // For simplicity, we'll return null and handle it asynchronously elsewhere
-                return null
-            } else {
-                BitmapFactory.decodeResource(resources, R.drawable.ic_music_note)
-            }
-        } catch (e: Exception) {
-            BitmapFactory.decodeResource(resources, R.drawable.ic_music_note)
+        private fun loadArtwork(url: String?, callback: (Bitmap?) -> Unit) {
+        if (url != null && url.isNotEmpty()) {
+            // Use Coil to load bitmap asynchronously
+            ImageLoader(this).load(url).bitmapCallback(object : BitmapCallback {
+                override fun onBitmapReady(bitmap: Bitmap?) {
+                    callback(bitmap)
+                }
+                override fun onError(exception: Exception) {
+                    callback(null)
+                }
+            })
+        } else {
+            callback(BitmapFactory.decodeResource(resources, R.drawable.ic_music_note))
         }
+    }
+
+    @UnstableApi private fun loadArtworkSynchronous(url: String?): Bitmap {
+        var result: Bitmap? = null
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var completed = false
+
+        if (url != null && url.isNotEmpty()) {
+            ImageLoader(this).load(url).bitmapCallback(object : BitmapCallback {
+                override fun onBitmapReady(bitmap: Bitmap?) {
+                    result = bitmap
+                    completed = true
+                    latch.countDown()
+                }
+                override fun onError(exception: Exception) {
+                    result = BitmapFactory.decodeResource(resources, R.drawable.ic_music_note)
+                    completed = true
+                    latch.countDown()
+                }
+            })
+        } else {
+            result = BitmapFactory.decodeResource(resources, R.drawable.ic_music_note)
+            completed = true
+        }
+
+        if (!completed) {
+            latch.wait(5000) // 5 second timeout
+        }
+
+        return result ?: BitmapFactory.decodeResource(resources, R.drawable.ic_music_note)
     }
 
     override fun onDestroy() {

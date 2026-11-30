@@ -4,7 +4,6 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import androidx.room.TypeConverters
 import kotlinx.serialization.Serializable
-import java.io.Serializable
 
 @Serializable
 data class Track(
@@ -23,7 +22,7 @@ data class Track(
     val releaseDate: String? = null,
     val lyrics: String? = null,
     val isExplicit: Boolean = false
-) : Serializable
+)
 
 @Serializable
 enum class TrackSource {
@@ -56,7 +55,7 @@ data class TrackEntity(
     val isDownloaded: Boolean = false,
     val localFilePath: String? = null,
     val dateAdded: Long = System.currentTimeMillis()
-) : Serializable {
+) {
     companion object {
         fun fromTrack(track: Track, isDownloaded: Boolean = false, localFilePath: String? = null): TrackEntity {
             return TrackEntity(

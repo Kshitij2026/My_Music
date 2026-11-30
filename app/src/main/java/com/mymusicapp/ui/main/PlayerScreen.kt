@@ -2,7 +2,6 @@ package com.mymusicapp.ui.main
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Color
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.compose.foundation.Image
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,12 +20,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,12 +50,6 @@ import com.mymusicapp.data.model.Track
 import com.mymusicapp.ui.player.MediaPlaybackService
 import com.mymusicapp.ui.player.PlayerViewModel
 import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import coil3.transform.Transformation
-import coil3.transform.transformation
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 fun PlayerScreen(
@@ -116,7 +106,7 @@ fun PlayerScreen(
 
     val backgroundColor = dominantColors?.vibrant?.toArgb() ?:
                          dominantColors?.muted?.toArgb() ?:
-                         androidx.compose.material3.MaterialTheme.colorScheme.surface.toArgb()
+                         MaterialTheme.colorScheme.surface.toArgb()
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -144,10 +134,10 @@ fun PlayerScreen(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color.Transparent,
-                                Color(0x88000000),
-                                Color(0xCC000000),
-                                Color(0xFF000000)
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.0f),
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.1f),
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.3f),
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                             ),
                             startY = 0f,
                             endY = 1f
@@ -163,9 +153,9 @@ fun PlayerScreen(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(dominantColors!!.vibrant?.copy(alpha = 0.3f).toArgb() ?: Color.Transparent.toArgb()),
-                                    Color(dominantColors!!.darkVibrant?.copy(alpha = 0.5f).toArgb() ?: Color.Transparent.toArgb()),
-                                    Color(0xFF000000)
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.1f),
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
                                 )
                             )
                         )

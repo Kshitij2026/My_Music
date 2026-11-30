@@ -2,6 +2,7 @@ package com.mymusicapp.data.api
 
 import retrofit2.Response
 import retrofit2.http.GET
+import retrofit2.http.Path
 import retrofit2.http.Query
 
 interface ITunesApiService {
@@ -31,6 +32,7 @@ interface PipedApiService {
 
     @GET("streams/{videoId}")
     suspend fun getStreams(
+        @Path("videoId") videoId: String,
         @Query("fields") fields: String = "audioStreams,adaptiveFormats"
     ): Response<PipedStreamResponse>
 
@@ -50,6 +52,7 @@ interface InvidiousApiService {
 
     @GET("api/v1/streams/{videoId}")
     suspend fun getStreams(
+        @Path("videoId") videoId: String,
         @Query("fields") fields: String = "adaptiveFormats,formatStreams"
     ): Response<InvidiousStreamResponse>
 }
@@ -85,7 +88,6 @@ interface JioSaavnApiService {
     ): Response<JioSaavnSongDetailsResponse>
 }
 
-@Serializable
 data class JioSaavnSongDetailsResponse(
     val id: String,
     val name: String,

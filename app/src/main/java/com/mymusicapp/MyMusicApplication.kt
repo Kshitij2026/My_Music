@@ -4,7 +4,7 @@ import android.app.Application
 import androidx.room.Room
 import com.mymusicapp.data.database.AppDatabase
 import com.mymusicapp.data.repository.MusicRepository
-import com.mymusicapp.data.api.ApiModule
+import com.mymusicapp.data.repository.MusicRepositoryImpl
 import com.mymusicapp.data.Constants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,16 +12,14 @@ import kotlinx.coroutines.SupervisorJob
 
 class MyMusicApplication : Application() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val supervisorJob = SupervisorJob()
+    private val scope = CoroutineScope(supervisorJob + Dispatchers.Main.immediate)
 
     // Database instance
     private lateinit var appDatabase: AppDatabase
 
     // Repository instance
     private lateinit var musicRepository: MusicRepository
-
-    // API Module
-    private lateinit var apiModule: ApiModule
 
     companion object {
         @Suppress("UNUSED_PARAMETER")
@@ -41,14 +39,11 @@ class MyMusicApplication : Application() {
             Constants.DATABASE_NAME
         ).build()
 
-        // Initialize API module
-        apiModule = ApiModule()
-
         // Initialize repository
-        musicRepository = MusicRepository(
-            apiModule = apiModule,
-            appDatabase = appDatabase,
-            coroutineScope = scope
+        musicRepository = MusicRepositoryImpl(
+            context = this,
+            database = appDatabase,
+            scope = scope
         )
     }
 
@@ -56,10 +51,8 @@ class MyMusicApplication : Application() {
 
     fun getRepository(): MusicRepository = musicRepository
 
-    fun getApiModule(): ApiModule = apiModule
-
     override fun onTerminate() {
-        scope.coroutineContext.cancelChildren()
+        supervisorJob.cancel()
         super.onTerminate()
     }
 }

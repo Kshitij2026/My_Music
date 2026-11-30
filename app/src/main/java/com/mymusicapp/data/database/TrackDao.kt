@@ -100,11 +100,11 @@ interface FavoriteDao {
     @Query("DELETE FROM favorites WHERE trackId = :trackId")
     suspend fun removeFavoriteByTrackId(trackId: String): Int
 
-    @Query("SELECT * FROM favorites WHERE trackId = :trackId")
-    suspend fun isFavorite(trackId: String): Boolean
+    @Query("SELECT CASE WHEN EXISTS(SELECT 1 FROM favorites WHERE trackId = :trackId) THEN 1 ELSE 0 END")
+    suspend fun isFavorite(trackId: String): Int
 
-    @Query("SELECT * FROM favorites WHERE trackId = :trackId")
-    fun isFavoriteFlow(trackId: String): Flow<Boolean>
+    @Query("SELECT CASE WHEN EXISTS(SELECT 1 FROM favorites WHERE trackId = :trackId) THEN 1 ELSE 0 END")
+    fun isFavoriteFlow(trackId: String): Flow<Int>
 
     @Query("SELECT * FROM favorites ORDER BY dateAdded DESC")
     fun getAllFavorites(): Flow<List<FavoriteEntity>>
