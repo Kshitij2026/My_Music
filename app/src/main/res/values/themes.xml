@@ -8,54 +8,18 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
-        <item name="colorPrimary">@color/apple_music_red</item>
-        <item name="colorPrimaryVariant">@color/apple_music_red_dark</item>
-        <item name="colorOnPrimary">@color/text_dark_inverse</item>
-        <item name="colorSecondary">@color/apple_music_red_light</item>
-        <item name="colorSecondaryVariant">@color/apple_music_red</item>
-        <item name="colorOnSecondary">@color/text_dark_inverse</item>
-        <item name="colorPrimaryBar">@color/apple_music_red</item>
-        <item name="colorOnPrimaryBar">@color/text_dark_inverse</item>
-        <item name="colorSurface">@color/surface_dark_primary</item>
-        <item name="colorSurfaceVariant">@color/surface_dark_secondary</item>
-        <item name="colorOnSurface">@color/text_dark_primary</item>
-        <item name="colorOnSurfaceVariant">@color/text_dark_secondary</item>
-        <item name="colorOutline">@color/divider_dark</item>
-        <item name="colorError">@color/error</item>
         <item name="android:colorBackground">@color/surface_dark_primary</item>
         <item name="android:windowBackground">@color/surface_dark_primary</item>
     </style>
 
     <!-- Dark theme (default) -->
     <style name="Theme.MyMusicApp.Dark" parent="Theme.MyMusicApp">
-        <item name="colorPrimary">@color/apple_music_red</item>
-        <item name="colorOnPrimary">@color/text_dark_inverse</item>
-        <item name="colorSecondary">@color/apple_music_red_light</item>
-        <item name="colorOnSecondary">@color/text_dark_inverse</item>
-        <item name="colorSurface">@color/surface_dark_primary</item>
-        <item name="colorSurfaceVariant">@color/surface_dark_secondary</item>
-        <item name="colorOnSurface">@color/text_dark_primary</item>
-        <item name="colorOnSurfaceVariant">@color/text_dark_secondary</item>
-        <item name="colorOutline">@color/divider_dark</item>
-        <item name="colorError">@color/error</item>
         <item name="android:colorBackground">@color/surface_dark_primary</item>
         <item name="android:windowBackground">@color/surface_dark_primary</item>
     </style>
 
     <!-- Light theme -->
     <style name="Theme.MyMusicApp.Light" parent="Theme.MyMusicApp">
-        <item name="colorPrimary">@color/apple_music_red</item>
-        <item name="colorOnPrimary">@color/text_light_inverse</item>
-        <item name="colorSecondary">@color/apple_music_red_light</item>
-        <item name="colorOnSecondary">@color/text_light_inverse</item>
-        <item name="colorPrimaryBar">@color/apple_music_red</item>
-        <item name="colorOnPrimaryBar">@color/text_light_inverse</item>
-        <item name="colorSurface">@color/surface_light_primary</item>
-        <item name="colorSurfaceVariant">@color/surface_light_secondary</item>
-        <item name="colorOnSurface">@color/text_light_primary</item>
-        <item name="colorOnSurfaceVariant">@color/text_light_secondary</item>
-        <item name="colorOutline">@color/divider_light</item>
-        <item name="colorError">@color/error</item>
         <item name="android:colorBackground">@color/surface_light_primary</item>
         <item name="android:windowBackground">@color/surface_light_primary</item>
         <item name="android:windowLightStatusBar">true</item>
