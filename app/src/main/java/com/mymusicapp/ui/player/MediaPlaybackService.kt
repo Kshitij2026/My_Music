@@ -29,6 +29,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.MediaStyleNotificationHelper
@@ -66,6 +67,8 @@ class MediaPlaybackService : MediaSessionService() {
     private var artworkJob: Job? = null
     private var relatedJob: Job? = null
     private var videoSwitchJob: Job? = null
+    private var recoveryJob: Job? = null
+    private var recoveryAttemptsForCurrentTrack = 0
 
     private var currentTrack: Track? = null
     private var currentArtworkBitmap: Bitmap? = null
@@ -113,8 +116,8 @@ class MediaPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        // Share OkHttp connection pool + HTTP/2 for instant ExoPlayer buffering
-        val okHttpDataSourceFactory = OkHttpDataSource.Factory(ApiModule.sharedOkHttpClient)
+        // Resilient streaming OkHttp client + load retry policy for screen-off / mobile handoff playback
+        val okHttpDataSourceFactory = OkHttpDataSource.Factory(ApiModule.streamingOkHttpClient)
             .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
 
         val loadControl = DefaultLoadControl.Builder()
@@ -124,7 +127,11 @@ class MediaPlaybackService : MediaSessionService() {
 
         val player = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(okHttpDataSourceFactory))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(this)
+                    .setDataSourceFactory(okHttpDataSourceFactory)
+                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+            )
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -156,8 +163,13 @@ class MediaPlaybackService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                notifyPlaybackState(PlaybackState.ERROR)
-                errorListener?.invoke(error.localizedMessage ?: "Playback failed")
+                val track = currentTrack
+                if (track != null && recoveryAttemptsForCurrentTrack < 2) {
+                    attemptStreamRecovery(track, player)
+                } else {
+                    notifyPlaybackState(PlaybackState.ERROR)
+                    errorListener?.invoke(error.localizedMessage ?: "Playback failed")
+                }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -277,6 +289,8 @@ class MediaPlaybackService : MediaSessionService() {
     ) {
         relatedJob?.cancel()
         videoSwitchJob?.cancel()
+        recoveryJob?.cancel()
+        recoveryAttemptsForCurrentTrack = 0
         currentSearchContext = searchContext?.trim()?.takeIf { it.isNotBlank() }
 
         if (!internalAdvance && queue.isNotEmpty()) {
@@ -395,6 +409,58 @@ class MediaPlaybackService : MediaSessionService() {
                 trackQueue.addAll(additions)
                 notifyQueueChanged()
                 repository.prefetchTracks(trackQueue.drop(currentQueueIndex + 1).take(2))
+            }
+        }
+    }
+
+    private fun attemptStreamRecovery(track: Track, player: ExoPlayer) {
+        val attempt = ++recoveryAttemptsForCurrentTrack
+        val resumePos = player.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = player.playWhenReady
+        notifyPlaybackState(PlaybackState.BUFFERING)
+        errorListener?.invoke(null)
+
+        recoveryJob?.cancel()
+        recoveryJob = serviceScope.launch {
+            val repository = (application as MyMusicApplication).getRepository()
+            val recoveredResult = withContext(Dispatchers.IO) {
+                repository.invalidateStreamCache(track)
+                if (attempt == 1) {
+                    repository.resolveStream(track)
+                } else {
+                    repository.resolveFallbackStream(track)
+                }
+            }
+            ensureActive()
+
+            if (currentTrack?.id != track.id) return@launch
+
+            when (recoveredResult) {
+                is Result.Success -> {
+                    val resolved = recoveredResult.value
+                    val updated = track.copy(
+                        streamUrl = resolved.url,
+                        isPreviewOnly = resolved.isPreviewOnly,
+                        streamQualityLabel = resolved.qualityLabel
+                    )
+                    currentTrack = updated
+                    currentHasVideo = resolved.hasVideo
+                    videoAvailableListener?.invoke(currentHasVideo)
+                    if (currentQueueIndex in trackQueue.indices) {
+                        trackQueue[currentQueueIndex] = updated
+                    }
+                    notifyTrackChanged(updated)
+                    player.setMediaItem(createMediaItem(updated, resolved.url))
+                    if (resumePos > 1000L) {
+                        player.seekTo(resumePos)
+                    }
+                    player.prepare()
+                    player.playWhenReady = wasPlaying
+                }
+                is Result.Failure -> {
+                    notifyPlaybackState(PlaybackState.ERROR)
+                    errorListener?.invoke(recoveredResult.exception.message ?: "Playback stream failed")
+                }
             }
         }
     }
@@ -812,6 +878,7 @@ class MediaPlaybackService : MediaSessionService() {
         artworkJob?.cancel()
         relatedJob?.cancel()
         videoSwitchJob?.cancel()
+        recoveryJob?.cancel()
         serviceScope.cancel()
         mediaSession?.release()
         mediaSession = null

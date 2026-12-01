@@ -35,12 +35,19 @@ object JioSaavnHelper {
     }
 
     /**
-     * Fetches JioSaavn's native song radio / similar track recommendations (`reco.getreco`)
-     * for a given JioSaavn song ID (which inherently matches language, genre, era, and mood).
+     * Fetches JioSaavn's song radio recommendations using JioSaavn's native entity station
+     * (`webradio.createEntityStation` + `webradio.getSong` with `ctx=android`), falling back to
+     * `reco.getreco` if needed. Returns songs matching era, language, genre, and vibe.
      */
     fun getRecommendations(songId: String, language: String? = null, limit: Int = 15): List<Track> {
         val rawId = songId.removePrefix("jiosaavn_").trim()
         if (rawId.isBlank()) return emptyList()
+
+        // 1. Primary: JioSaavn Android WebRadio station (accurate era/language/genre song radio)
+        val radioTracks = getWebRadioRecommendations(rawId, limit)
+        if (radioTracks.isNotEmpty()) return radioTracks
+
+        // 2. Fallback: reco.getreco endpoint
         return try {
             val encodedId = URLEncoder.encode(rawId, "UTF-8")
             val langParam = language?.trim()?.takeIf { it.isNotBlank() }?.let {
@@ -55,6 +62,32 @@ object JioSaavnHelper {
                 else -> null
             } ?: return emptyList()
             elements.mapNotNull { parseSongElement(it) }.take(limit)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun getWebRadioRecommendations(rawSongId: String, limit: Int): List<Track> {
+        return try {
+            val entityJson = URLEncoder.encode("[\"$rawSongId\"]", "UTF-8")
+            val stationUrl = "https://www.jiosaavn.com/api.php?__call=webradio.createEntityStation&_format=json&_marker=0&api_version=4&ctx=android&entity_id=$entityJson&entity_type=queue"
+            val stationBody = fetchJson(stationUrl) ?: return emptyList()
+            val stationObj = JsonParser.parseString(stationBody).asJsonObject
+            val stationId = stationObj.get("stationid")?.asString?.takeIf { it.isNotBlank() } ?: return emptyList()
+
+            val encodedStation = URLEncoder.encode(stationId, "UTF-8")
+            val songsUrl = "https://www.jiosaavn.com/api.php?__call=webradio.getSong&_format=json&_marker=0&api_version=4&ctx=android&stationid=$encodedStation&k=$limit&next=1"
+            val songsBody = fetchJson(songsUrl) ?: return emptyList()
+            val root = JsonParser.parseString(songsBody).asJsonObject
+
+            val tracks = mutableListOf<Track>()
+            for ((key, value) in root.entrySet()) {
+                if (key.all { it.isDigit() } && value.isJsonObject) {
+                    val songObj = value.asJsonObject.getAsJsonObject("song") ?: continue
+                    parseSongElement(songObj)?.let(tracks::add)
+                }
+            }
+            tracks.take(limit)
         } catch (_: Exception) {
             emptyList()
         }

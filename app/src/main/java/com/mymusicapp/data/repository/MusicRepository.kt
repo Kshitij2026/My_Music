@@ -108,6 +108,8 @@ interface MusicRepository {
     // Streaming
     suspend fun resolveStream(track: Track): Result<ResolvedStream>
     suspend fun resolveVideoStream(track: Track): Result<ResolvedStream>
+    suspend fun resolveFallbackStream(track: Track): Result<ResolvedStream>
+    suspend fun invalidateStreamCache(track: Track)
     suspend fun resolveStreamUrl(track: Track): Result<String>
     fun prefetchTracks(tracks: List<Track>)
 
@@ -169,7 +171,7 @@ class MusicRepositoryImpl(
     private val streamCache = ConcurrentHashMap<String, CachedStream>()
     private val videoCache = ConcurrentHashMap<String, CachedStream>()
     private val inFlightPrefetches = ConcurrentHashMap.newKeySet<String>()
-    private val streamCacheTtlMs = 2 * 60 * 60 * 1000L // 2 hours
+    private val streamCacheTtlMs = 30 * 60 * 1000L // 30 minutes (avoids stale signed CDN URLs)
 
     override fun prefetchTracks(tracks: List<Track>) {
         tracks.take(4).forEach { track ->
@@ -727,6 +729,26 @@ class MusicRepositoryImpl(
         }
 
         Result.failure(Exception("Music video unavailable for ${track.title}"))
+    }
+
+    override suspend fun invalidateStreamCache(track: Track) {
+        streamCache.remove(track.id)
+        videoCache.remove(track.id)
+        when (track.source) {
+            TrackSource.YOUTUBE -> YouTubeExtractorHelper.invalidateCachedUrls(track.id.removePrefix("youtube_"))
+            TrackSource.PIPED -> YouTubeExtractorHelper.invalidateCachedUrls(track.id.removePrefix("piped_"))
+            TrackSource.INVIDIOUS -> YouTubeExtractorHelper.invalidateCachedUrls(track.id.removePrefix("invidious_"))
+            else -> Unit
+        }
+    }
+
+    override suspend fun resolveFallbackStream(track: Track): Result<ResolvedStream> = withContext(Dispatchers.IO) {
+        invalidateStreamCache(track)
+        val fallback = resolveFullAudioForMetadataTrack(track)
+        if (fallback is Result.Success && !fallback.value.isPreviewOnly) {
+            streamCache[track.id] = CachedStream(fallback.value, System.currentTimeMillis())
+        }
+        fallback
     }
 
     private suspend fun resolveYouTubeByVideoId(videoId: String, track: Track): Result<ResolvedStream> {
@@ -1328,10 +1350,16 @@ class MusicRepositoryImpl(
 }
 
 private val BRACKET_TAG_REGEX = Regex("""\s*\(.*?\)|\s*\[.*?]""")
+private val HYP_TAG_REGEX = Regex("""\s+[-|]\s+.*$""")
+private val PART_TAG_REGEX = Regex(""",\s*(pt\.?|part)\s*\d+.*$""", RegexOption.IGNORE_CASE)
 private val NON_ALNUM_REGEX = Regex("""[^a-z0-9\s]""")
 
 fun cleanTrackTitle(title: String): String {
-    return title.replace(BRACKET_TAG_REGEX, "").trim()
+    return title
+        .replace(BRACKET_TAG_REGEX, "")
+        .replace(PART_TAG_REGEX, "")
+        .replace(HYP_TAG_REGEX, "")
+        .trim()
 }
 
 fun normalizeForMatch(input: String): String {
@@ -1401,7 +1429,9 @@ private val LANGUAGE_KEYWORDS = mapOf(
 
 private val VARIANT_SUFFIX_WORDS = setOf(
     "remix", "lofi", "lo", "fi", "slowed", "reverb", "unplugged", "acoustic",
-    "cover", "instrumental", "karaoke", "live", "version", "edit", "mashup"
+    "cover", "instrumental", "karaoke", "live", "version", "edit", "mashup",
+    "duet", "with", "beats", "beat", "jhankar", "pt", "part", "1", "2", "3",
+    "sad", "happy", "female", "male", "reprise", "revival", "from", "original", "mix"
 )
 
 fun extractPrimaryArtist(artist: String): String {
@@ -1418,13 +1448,13 @@ fun isTitleMatchQuery(query: String, songTitle: String): Boolean {
     val qNorm = normalizeForMatch(query)
     val tNorm = normalizeForMatch(songTitle)
     if (qNorm.isBlank() || tNorm.isBlank()) return false
-    if (qNorm == tNorm) return true
+    if (qNorm == tNorm || tNorm.startsWith("$qNorm ") || qNorm.startsWith("$tNorm ")) return true
     val qTokens = qNorm.split(" ").filter { it.length > 1 }.toSet()
     val tTokens = tNorm.split(" ").filter { it.length > 1 }.toSet()
     if (qTokens.isEmpty() || tTokens.isEmpty()) return false
     val qInT = qTokens.count { it in tTokens }.toDouble() / qTokens.size
     val tInQ = tTokens.count { it in qTokens }.toDouble() / tTokens.size
-    return qInT >= 0.7 && tInQ >= 0.6
+    return (qInT >= 0.7 && tInQ >= 0.6) || (qTokens.size >= 2 && qInT >= 0.75)
 }
 
 private fun isSameSongOrVariant(seedTitle: String, candidateTitle: String): Boolean {
@@ -1437,6 +1467,18 @@ private fun isSameSongOrVariant(seedTitle: String, candidateTitle: String): Bool
         if (remainder.isNotEmpty() && remainder.all { it in VARIANT_SUFFIX_WORDS }) {
             return true
         }
+    }
+    if (seedNorm.startsWith("$candNorm ")) {
+        val remainder = seedNorm.removePrefix(candNorm).trim().split(" ").filter { it.isNotBlank() }
+        if (remainder.isNotEmpty() && remainder.all { it in VARIANT_SUFFIX_WORDS }) {
+            return true
+        }
+    }
+    val seedWords = seedNorm.split(" ").filter { it.length > 1 }
+    val candWords = candNorm.split(" ").filter { it.length > 1 }
+    // Catch split lyric titles / alternate cuts sharing the exact 3-word opening hook
+    if (seedWords.size >= 3 && candWords.size >= 3 && seedWords.take(3) == candWords.take(3)) {
+        return true
     }
     return false
 }
@@ -1520,6 +1562,12 @@ fun buildSearchPlaybackQueue(
     }
 
     val isSingleSong = isTitleMatchQuery(searchQuery, clickedTrack.title)
+    if (isSingleSong) {
+        // For specific song searches, let MediaPlaybackService immediately fill Up Next
+        // via song-radio recommendations instead of queuing remixes/alternate versions.
+        return listOf(clickedTrack)
+    }
+
     val prioritized = languageAligned.sortedByDescending { cand ->
         var boost = 0
         val candLang = inferTrackLanguage(cand)
@@ -1530,19 +1578,7 @@ fun buildSearchPlaybackQueue(
         boost
     }
 
-    val tail = if (isSingleSong) {
-        prioritized.filter { cand ->
-            val candArtist = normalizeForMatch(extractPrimaryArtist(cand.artist))
-            val sameArtist = seedArtist.isNotBlank() && candArtist == seedArtist
-            val candLang = inferTrackLanguage(cand)
-            val sameLang = seedLang != null && candLang?.equals(seedLang, ignoreCase = true) == true
-            sameArtist || sameLang
-        }.take(2)
-    } else {
-        prioritized.take(10)
-    }
-
-    return listOf(clickedTrack) + tail
+    return listOf(clickedTrack) + prioritized.take(10)
 }
 
 fun rankRelatedCandidates(

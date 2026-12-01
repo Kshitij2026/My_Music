@@ -24,6 +24,14 @@ object ApiModule {
         .retryOnConnectionFailure(true)
         .build()
 
+    // Resilient OkHttp client for ExoPlayer media streaming (tolerates screen-off / Doze stalls)
+    val streamingOkHttpClient: OkHttpClient = sharedOkHttpClient.newBuilder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
     private fun createRetrofit(baseUrl: String): Retrofit {
         return Retrofit.Builder()
             .baseUrl(baseUrl)

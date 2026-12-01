@@ -209,6 +209,12 @@ object YouTubeExtractorHelper {
         }
     }
 
+    fun invalidateCachedUrls(videoId: String) {
+        if (videoId.isBlank()) return
+        audioUrlCache.remove(videoId)
+        videoUrlCache.remove(videoId)
+    }
+
     fun extractYouTubeAudioUrl(videoIdOrUrl: String): String? {
         ensureInitialized()
         val videoId = if (videoIdOrUrl.startsWith("http")) extractVideoId(videoIdOrUrl) else videoIdOrUrl

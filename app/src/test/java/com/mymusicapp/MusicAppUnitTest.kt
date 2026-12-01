@@ -193,7 +193,7 @@ class MusicAppUnitTest {
             searchResults = listOf(clicked, lofiVariant, unrelatedEnglish, sameArtistHindi, otherHindi),
             searchQuery = "Kesariya"
         )
-        assertEquals(listOf("js_1", "js_2", "js_3"), singleSongQueue.map { it.id })
+        assertEquals(listOf("js_1"), singleSongQueue.map { it.id })
 
         val broadQueue = buildSearchPlaybackQueue(
             clickedTrack = clicked,
@@ -205,6 +205,25 @@ class MusicAppUnitTest {
         assertFalse(broadQueue.any { it.id == "it_1" })
         assertEquals("js_1", broadQueue.first().id)
         assertEquals("js_2", broadQueue[1].id)
+    }
+
+    @Test
+    fun rankRelatedCandidates_filtersSplitHooksAndVersionVariants() {
+        val seed = Track("js_nk", "Na Kajare Ki Dhar (Duet Version)", "Pankaj Udhas", "Mohra", "", 300_000L, language = "hindi")
+        val dupHyphen = Track("js_1", "Na Kajare Ki Dhar - Duet - With Beats", "Pankaj Udhas", "Mohra", "", 300_000L, language = "hindi")
+        val dupPart = Track("js_2", "Na Kajare Ki Dhar, Pt. 1 (With Jhankar Beats)", "Pankaj Udhas", "Mohra", "", 300_000L, language = "hindi")
+        val hookSplit = Track("js_3", "Na Kajare Ki Tasveer Teri", "Pankaj Udhas", "Mohra", "", 300_000L, language = "hindi")
+        val realRelated = Track("js_4", "Tu Cheez Badi Hai Mast Mast", "Udit Narayan", "Mohra", "", 320_000L, language = "hindi")
+
+        val ranked = rankRelatedCandidates(
+            seedTrack = seed,
+            seedLanguage = "hindi",
+            seedGenre = null,
+            searchContext = null,
+            scoredInputs = listOf(dupHyphen to false, dupPart to false, hookSplit to false, realRelated to true),
+            limit = 5
+        )
+        assertEquals(listOf("js_4"), ranked.map { it.id })
     }
 
     @Test
