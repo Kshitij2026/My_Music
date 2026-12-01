@@ -81,9 +81,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -189,8 +191,8 @@ fun PlayerScreen(
 
     val ambientTransition = rememberInfiniteTransition(label = "ambientMesh")
     val ambientPulse by ambientTransition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.08f,
+        initialValue = 1.0f,
+        targetValue = 1.12f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 5200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -201,6 +203,7 @@ fun PlayerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .clipToBounds()
             .background(Color(0xFF14171A))
     ) {
         if (ambientModeEnabled) {
@@ -214,12 +217,12 @@ fun PlayerScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
+                            .blur(100.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
                             .graphicsLayer {
-                                val s = if (isPlaying) 1.45f * ambientPulse else 1.38f
+                                val s = if (isPlaying) 1.38f * ambientPulse else 1.32f
                                 scaleX = s
                                 scaleY = s
                             }
-                            .blur(100.dp)
                             .alpha(0.85f)
                     )
                 }
