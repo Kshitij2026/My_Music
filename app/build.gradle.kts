@@ -90,7 +90,7 @@ dependencies {
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
 
     // On-device YouTube / YouTube Music extraction
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.24.6")
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
 
     // Image loading - Coil 3
     implementation("io.coil-kt.coil3:coil-compose:3.0.4")

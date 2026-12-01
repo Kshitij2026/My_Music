@@ -29,6 +29,8 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -43,6 +45,7 @@ import com.mymusicapp.R
 import com.mymusicapp.data.Constants
 import com.mymusicapp.data.api.ApiModule
 import com.mymusicapp.data.model.Track
+import com.mymusicapp.data.repository.ResolvedStream
 import com.mymusicapp.data.repository.Result
 import com.mymusicapp.data.repository.normalizeForMatch
 import com.mymusicapp.ui.main.MainActivity
@@ -55,6 +58,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(UnstableApi::class)
 class MediaPlaybackService : MediaSessionService() {
 
     private val binder = LocalBinder()
@@ -350,9 +354,8 @@ class MediaPlaybackService : MediaSessionService() {
                         trackQueue[currentQueueIndex] = resolvedTrack
                     }
                     notifyTrackChanged(resolvedTrack)
-                    val mediaItem = createMediaItem(resolvedTrack, resolved.url)
                     exoPlayer?.let { player ->
-                        player.setMediaItem(mediaItem)
+                        player.setMediaSource(buildPlaybackMediaSource(resolved, resolvedTrack))
                         player.prepare()
                         player.playWhenReady = true
                     }
@@ -450,7 +453,7 @@ class MediaPlaybackService : MediaSessionService() {
                         trackQueue[currentQueueIndex] = updated
                     }
                     notifyTrackChanged(updated)
-                    player.setMediaItem(createMediaItem(updated, resolved.url))
+                    player.setMediaSource(buildPlaybackMediaSource(resolved, updated))
                     if (resumePos > 1000L) {
                         player.seekTo(resumePos)
                     }
@@ -505,7 +508,7 @@ class MediaPlaybackService : MediaSessionService() {
                     notifyTrackChanged(updated)
                     videoAvailableListener?.invoke(true)
                     exoPlayer?.let { player ->
-                        player.setMediaItem(createMediaItem(updated, resolved.url))
+                        player.setMediaSource(buildPlaybackMediaSource(resolved, updated))
                         player.seekTo(resumePos)
                         player.prepare()
                         player.playWhenReady = wasPlaying
@@ -854,6 +857,28 @@ class MediaPlaybackService : MediaSessionService() {
                     updateNotification()
                 }
             }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun buildPlaybackMediaSource(resolved: ResolvedStream, track: Track): MediaSource {
+        val ua = resolved.userAgent
+            ?: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        val httpFactory = OkHttpDataSource.Factory(ApiModule.streamingOkHttpClient)
+            .setUserAgent(ua)
+        val sourceFactory = DefaultMediaSourceFactory(this)
+            .setDataSourceFactory(httpFactory)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+
+        val primaryItem = createMediaItem(track, resolved.url)
+        val primarySource = sourceFactory.createMediaSource(primaryItem)
+
+        val pairedAudio = resolved.pairedAudioUrl
+        return if (!pairedAudio.isNullOrBlank()) {
+            val audioSource = sourceFactory.createMediaSource(createMediaItem(track, pairedAudio))
+            MergingMediaSource(true, true, primarySource, audioSource)
+        } else {
+            primarySource
         }
     }
 

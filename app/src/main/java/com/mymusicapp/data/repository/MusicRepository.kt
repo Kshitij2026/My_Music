@@ -42,7 +42,9 @@ data class ResolvedStream(
     val url: String,
     val isPreviewOnly: Boolean,
     val qualityLabel: String,
-    val hasVideo: Boolean = false
+    val hasVideo: Boolean = false,
+    val pairedAudioUrl: String? = null,
+    val userAgent: String? = null
 )
 
 // Custom Result sealed class to avoid KSP issues with kotlin.Result
@@ -427,8 +429,18 @@ class MusicRepositoryImpl(
                     }
                 }
                 val ytRelatedJob = async {
-                    if (ytVideoId != null) {
-                        YouTubeExtractorHelper.getRelatedTracks(ytVideoId, 14)
+                    val resolvedYtId = ytVideoId ?: run {
+                        val lookupQuery = listOf(cleanTitle, primaryArtist)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" ")
+                        if (lookupQuery.isNotBlank()) {
+                            val ytLookup = YouTubeExtractorHelper.searchYouTubeMusic(lookupQuery, 3)
+                            (findBestTrackMatch(track.title, track.artist, ytLookup) ?: ytLookup.firstOrNull())
+                                ?.id?.removePrefix("youtube_")
+                        } else null
+                    }
+                    if (!resolvedYtId.isNullOrBlank()) {
+                        YouTubeExtractorHelper.getRelatedTracks(resolvedYtId, 16)
                             .map { it to true }
                     } else {
                         emptyList()
@@ -689,13 +701,15 @@ class MusicRepositoryImpl(
         }?.takeIf { it.isNotBlank() }
 
         if (directVideoId != null) {
-            val videoUrl = YouTubeExtractorHelper.extractYouTubeVideoUrl(directVideoId)
-            if (!videoUrl.isNullOrBlank()) {
+            val videoRes = YouTubeExtractorHelper.extractYouTubeVideoResult(directVideoId)
+            if (videoRes != null) {
                 val resolved = ResolvedStream(
-                    url = videoUrl,
+                    url = videoRes.videoUrl,
                     isPreviewOnly = false,
-                    qualityLabel = "Video Stream",
-                    hasVideo = true
+                    qualityLabel = "YouTube Video",
+                    hasVideo = true,
+                    pairedAudioUrl = videoRes.pairedAudioUrl,
+                    userAgent = videoRes.userAgent
                 )
                 videoCache[track.id] = CachedStream(resolved, System.currentTimeMillis())
                 return@withContext Result.success(resolved)
@@ -715,13 +729,15 @@ class MusicRepositoryImpl(
 
         for (candidate in ordered.take(3)) {
             val vid = candidate.id.removePrefix("youtube_")
-            val videoUrl = YouTubeExtractorHelper.extractYouTubeVideoUrl(vid)
-            if (!videoUrl.isNullOrBlank()) {
+            val videoRes = YouTubeExtractorHelper.extractYouTubeVideoResult(vid)
+            if (videoRes != null) {
                 val resolved = ResolvedStream(
-                    url = videoUrl,
+                    url = videoRes.videoUrl,
                     isPreviewOnly = false,
                     qualityLabel = "YouTube Video",
-                    hasVideo = true
+                    hasVideo = true,
+                    pairedAudioUrl = videoRes.pairedAudioUrl,
+                    userAgent = videoRes.userAgent
                 )
                 videoCache[track.id] = CachedStream(resolved, System.currentTimeMillis())
                 return@withContext Result.success(resolved)
@@ -752,10 +768,17 @@ class MusicRepositoryImpl(
     }
 
     private suspend fun resolveYouTubeByVideoId(videoId: String, track: Track): Result<ResolvedStream> {
-        // 1. Direct on-device extraction via NewPipeExtractor
-        val directUrl = YouTubeExtractorHelper.extractYouTubeAudioUrl(videoId)
-        if (!directUrl.isNullOrBlank()) {
-            return Result.success(ResolvedStream(directUrl, isPreviewOnly = false, qualityLabel = "YouTube Audio"))
+        // 1. Direct extraction (ANDROID / IOS InnerTube -> NewPipeExtractor fallback)
+        val directRes = YouTubeExtractorHelper.extractYouTubeAudioResult(videoId)
+        if (directRes != null) {
+            return Result.success(
+                ResolvedStream(
+                    url = directRes.audioUrl,
+                    isPreviewOnly = false,
+                    qualityLabel = "YouTube Audio",
+                    userAgent = directRes.userAgent
+                )
+            )
         }
 
         // 2. Fallback to Piped / Invidious
@@ -801,10 +824,15 @@ class MusicRepositoryImpl(
 
         for (candidate in orderedYt.take(3)) {
             val videoId = candidate.id.removePrefix("youtube_")
-            val directUrl = YouTubeExtractorHelper.extractYouTubeAudioUrl(videoId)
-            if (!directUrl.isNullOrBlank()) {
+            val directRes = YouTubeExtractorHelper.extractYouTubeAudioResult(videoId)
+            if (directRes != null) {
                 return Result.success(
-                    ResolvedStream(directUrl, isPreviewOnly = false, qualityLabel = "YouTube Audio")
+                    ResolvedStream(
+                        url = directRes.audioUrl,
+                        isPreviewOnly = false,
+                        qualityLabel = "YouTube Audio",
+                        userAgent = directRes.userAgent
+                    )
                 )
             }
         }
