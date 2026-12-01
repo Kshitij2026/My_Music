@@ -3,7 +3,6 @@ package com.mymusicapp.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
@@ -62,6 +62,7 @@ import com.mymusicapp.data.model.PlaylistEntity
 import com.mymusicapp.data.model.Track
 import com.mymusicapp.ui.main.MainViewModel
 import com.mymusicapp.ui.player.PlayerViewModel
+import com.mymusicapp.ui.theme.LocalDarkTheme
 
 @Composable
 fun GlassSurface(
@@ -71,47 +72,48 @@ fun GlassSurface(
     solidColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     content: @Composable () -> Unit
 ) {
-    val isDark = isSystemInDarkTheme()
-    val border = remember(glassEnabled, isDark) {
+    val isDark = LocalDarkTheme.current
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant
+    val border = remember(glassEnabled, isDark, outlineColor) {
         if (glassEnabled) {
             BorderStroke(
-                width = 1.dp,
+                width = 0.85.dp,
                 brush = Brush.verticalGradient(
                     colors = if (isDark) {
                         listOf(
-                            Color.White.copy(alpha = 0.36f),
-                            Color.White.copy(alpha = 0.10f),
-                            Color.White.copy(alpha = 0.18f)
+                            Color.White.copy(alpha = 0.28f),
+                            Color.White.copy(alpha = 0.08f),
+                            Color.White.copy(alpha = 0.14f)
                         )
                     } else {
                         listOf(
                             Color.White.copy(alpha = 0.95f),
-                            Color.White.copy(alpha = 0.35f),
-                            Color.Black.copy(alpha = 0.10f)
+                            Color.Black.copy(alpha = 0.08f)
                         )
                     }
                 )
             )
         } else {
-            BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
+            BorderStroke(0.5.dp, outlineColor.copy(alpha = 0.5f))
         }
     }
 
     val glassBrush = remember(glassEnabled, isDark, solidColor) {
         if (glassEnabled) {
             if (isDark) {
+                // High-legibility Apple frosted dark glass (~86-92% opaque with subtle specular sheen)
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.14f),
-                        Color(0xFF1F1F26).copy(alpha = 0.62f),
-                        Color(0xFF141418).copy(alpha = 0.72f)
+                        Color(0xDE2A2A32),
+                        Color(0xEB1B1B20),
+                        Color(0xF0141418)
                     )
                 )
             } else {
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.78f),
-                        Color(0xFFF2F2F7).copy(alpha = 0.64f)
+                        Color(0xEBFFFFFF),
+                        Color(0xE0F2F2F7)
                     )
                 )
             }
@@ -124,8 +126,9 @@ fun GlassSurface(
         modifier = modifier,
         shape = shape,
         color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = border,
-        shadowElevation = if (glassEnabled) 12.dp else 2.dp
+        shadowElevation = if (glassEnabled) 10.dp else 2.dp
     ) {
         Box(modifier = Modifier.background(glassBrush)) {
             content()
@@ -201,8 +204,10 @@ fun NothingBrandHeader(
 fun AppearanceSettingsSheet(
     glassEffectEnabled: Boolean,
     ambientModeEnabled: Boolean,
+    darkThemeEnabled: Boolean = true,
     onToggleGlassEffect: (Boolean) -> Unit,
     onToggleAmbientMode: (Boolean) -> Unit,
+    onToggleDarkTheme: (Boolean) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -213,7 +218,7 @@ fun AppearanceSettingsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
                 text = "Nothing Music Look & Feel",
@@ -283,6 +288,39 @@ fun AppearanceSettingsSheet(
                 Switch(
                     checked = ambientModeEnabled,
                     onCheckedChange = onToggleAmbientMode,
+                    colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.DarkMode,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Dark Theme",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "OLED obsidian Nothing aesthetic",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = darkThemeEnabled,
+                    onCheckedChange = onToggleDarkTheme,
                     colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary)
                 )
             }

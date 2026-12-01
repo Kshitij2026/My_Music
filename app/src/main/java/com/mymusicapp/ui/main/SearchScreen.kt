@@ -205,7 +205,13 @@ fun SearchBar(
                     focusedContainerColor = Color.Transparent,
                     unfocusedContainerColor = Color.Transparent,
                     focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent
+                    unfocusedIndicatorColor = Color.Transparent,
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    focusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             )
         }
@@ -312,7 +318,15 @@ fun SearchResultsList(
             SearchResultItem(
                 track = track,
                 isFavorite = favoriteIds.contains(track.id),
-                onClick = { playerViewModel.playTrack(track, tracks, index) },
+                onClick = {
+                    // Build a queue starting with the tapped song followed by other unique tracks
+                    val clickedNormTitle = com.mymusicapp.data.repository.normalizeForMatch(track.title)
+                    val uniqueTail = tracks
+                        .drop(index + 1)
+                        .filter { com.mymusicapp.data.repository.normalizeForMatch(it.title) != clickedNormTitle }
+                        .distinctBy { com.mymusicapp.data.repository.normalizeForMatch(it.title) }
+                    playerViewModel.playTrack(track, listOf(track) + uniqueTail, 0)
+                },
                 onAddToQueueClick = { playerViewModel.addToQueue(track) },
                 onToggleFavorite = { onToggleFavorite(track) },
                 onDownloadClick = { onDownload(track) }

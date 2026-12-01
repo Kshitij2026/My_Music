@@ -38,6 +38,11 @@ class MainViewModel(
     )
     val ambientModeEnabled: StateFlow<Boolean> = _ambientModeEnabled
 
+    private val _darkThemeEnabled = MutableStateFlow(
+        prefs.getBoolean(Constants.PREF_THEME_MODE, true)
+    )
+    val darkThemeEnabled: StateFlow<Boolean> = _darkThemeEnabled
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery
 
@@ -106,6 +111,11 @@ class MainViewModel(
     fun setAmbientModeEnabled(enabled: Boolean) {
         _ambientModeEnabled.value = enabled
         prefs.edit().putBoolean(Constants.PREF_AMBIENT_MODE, enabled).apply()
+    }
+
+    fun setDarkThemeEnabled(enabled: Boolean) {
+        _darkThemeEnabled.value = enabled
+        prefs.edit().putBoolean(Constants.PREF_THEME_MODE, enabled).apply()
     }
 
     private fun loadInitialData() {

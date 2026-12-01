@@ -41,6 +41,7 @@ import com.mymusicapp.data.Constants
 import com.mymusicapp.data.api.ApiModule
 import com.mymusicapp.data.model.Track
 import com.mymusicapp.data.repository.Result
+import com.mymusicapp.data.repository.normalizeForMatch
 import com.mymusicapp.ui.main.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +61,7 @@ class MediaPlaybackService : MediaSessionService() {
     private var notificationManager: NotificationManager? = null
     private var resolveJob: Job? = null
     private var artworkJob: Job? = null
+    private var relatedJob: Job? = null
 
     private var currentTrack: Track? = null
     private var currentArtworkBitmap: Bitmap? = null
@@ -260,11 +262,42 @@ class MediaPlaybackService : MediaSessionService() {
                     if (upcoming.isNotEmpty()) {
                         repository.prefetchTracks(upcoming)
                     }
+
+                    // Auto-populate Up Next with related songs if fewer than 3 tracks remain
+                    if (trackQueue.size - 1 - currentQueueIndex < 3) {
+                        ensureUpcomingQueue(resolvedTrack)
+                    }
                 }
                 is Result.Failure -> {
                     notifyPlaybackState(PlaybackState.ERROR)
                     errorListener?.invoke(resolvedResult.exception.message ?: "Unable to stream track")
                 }
+            }
+        }
+    }
+
+    private fun ensureUpcomingQueue(seedTrack: Track) {
+        relatedJob?.cancel()
+        relatedJob = serviceScope.launch {
+            val repository = (application as MyMusicApplication).getRepository()
+            val related = withContext(Dispatchers.IO) {
+                repository.getRelatedTracks(seedTrack, 12)
+            }
+            if (related.isEmpty()) return@launch
+
+            val existingKeys = trackQueue.map {
+                "${normalizeForMatch(it.title)}|${normalizeForMatch(it.artist)}"
+            }.toMutableSet()
+
+            val additions = related.filter { candidate ->
+                val key = "${normalizeForMatch(candidate.title)}|${normalizeForMatch(candidate.artist)}"
+                existingKeys.add(key)
+            }
+
+            if (additions.isNotEmpty()) {
+                trackQueue.addAll(additions)
+                notifyQueueChanged()
+                repository.prefetchTracks(trackQueue.drop(currentQueueIndex + 1).take(2))
             }
         }
     }
@@ -281,6 +314,19 @@ class MediaPlaybackService : MediaSessionService() {
             else -> {
                 if (currentQueueIndex < trackQueue.lastIndex || shuffleMode) {
                     playNext()
+                } else {
+                    val seed = currentTrack ?: return
+                    serviceScope.launch {
+                        val repository = (application as MyMusicApplication).getRepository()
+                        val related = withContext(Dispatchers.IO) {
+                            repository.getRelatedTracks(seed, 10)
+                        }
+                        if (related.isNotEmpty()) {
+                            trackQueue.addAll(related)
+                            notifyQueueChanged()
+                            playNext()
+                        }
+                    }
                 }
             }
         }
@@ -598,6 +644,7 @@ class MediaPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         resolveJob?.cancel()
         artworkJob?.cancel()
+        relatedJob?.cancel()
         serviceScope.cancel()
         mediaSession?.release()
         mediaSession = null

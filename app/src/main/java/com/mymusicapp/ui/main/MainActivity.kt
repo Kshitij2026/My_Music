@@ -107,8 +107,13 @@ class MainActivity : ComponentActivity() {
         requestNotificationPermissionIfNeeded()
 
         setContent {
-            MyMusicAppTheme {
-                AppRoot(mainViewModel = mainViewModel, playerViewModel = playerViewModel)
+            val darkThemeEnabled by mainViewModel.darkThemeEnabled.collectAsStateWithLifecycle()
+            MyMusicAppTheme(darkTheme = darkThemeEnabled) {
+                AppRoot(
+                    mainViewModel = mainViewModel,
+                    playerViewModel = playerViewModel,
+                    darkThemeEnabled = darkThemeEnabled
+                )
             }
         }
     }
@@ -145,7 +150,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppRoot(
     mainViewModel: MainViewModel,
-    playerViewModel: PlayerViewModel
+    playerViewModel: PlayerViewModel,
+    darkThemeEnabled: Boolean = true
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -182,16 +188,22 @@ fun AppRoot(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                if (glassEffectEnabled) {
-                    Brush.verticalGradient(
+                when {
+                    glassEffectEnabled && darkThemeEnabled -> Brush.verticalGradient(
                         colors = listOf(
                             Color(0xFF1A0D14),
                             Color(0xFF0A0A0E),
                             Color(0xFF0F1219)
                         )
                     )
-                } else {
-                    Brush.verticalGradient(
+                    glassEffectEnabled && !darkThemeEnabled -> Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFFFFF2F4),
+                            Color(0xFFF6F6FA),
+                            Color(0xFFEDF1F7)
+                        )
+                    )
+                    else -> Brush.verticalGradient(
                         colors = listOf(
                             MaterialTheme.colorScheme.surface,
                             MaterialTheme.colorScheme.surface
@@ -264,8 +276,9 @@ fun AppRoot(
             }
         }
 
-        // Subtle atmospheric gradient behind floating bars when Glass Mode is ON
+        // Soft backdrop fade behind floating bars so passing art tints the glass without obscuring text
         if (!isPlayerOpen) {
+            val fadeBase = if (darkThemeEnabled) Color(0xFF0A0A0E) else Color(0xFFF6F6FA)
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -276,7 +289,8 @@ fun AppRoot(
                                 Brush.verticalGradient(
                                     colors = listOf(
                                         Color.Transparent,
-                                        Color.Black.copy(alpha = 0.55f)
+                                        fadeBase.copy(alpha = 0.72f),
+                                        fadeBase.copy(alpha = 0.92f)
                                     )
                                 )
                             )
@@ -320,8 +334,10 @@ fun AppRoot(
         AppearanceSettingsSheet(
             glassEffectEnabled = glassEffectEnabled,
             ambientModeEnabled = ambientModeEnabled,
+            darkThemeEnabled = darkThemeEnabled,
             onToggleGlassEffect = { mainViewModel.setGlassEffectEnabled(it) },
             onToggleAmbientMode = { mainViewModel.setAmbientModeEnabled(it) },
+            onToggleDarkTheme = { mainViewModel.setDarkThemeEnabled(it) },
             onDismiss = { showAppearanceSheet = false }
         )
     }

@@ -93,6 +93,7 @@ interface MusicRepository {
     suspend fun getTrendingTracks(limit: Int = 25): Result<List<Track>>
     suspend fun getSpotifyTopCharts(limit: Int = 25): Result<List<Track>>
     suspend fun getYouTubeTrending(limit: Int = 15): Result<List<Track>>
+    suspend fun getRelatedTracks(track: Track, limit: Int = 12): List<Track>
     suspend fun getTrackById(id: String, source: TrackSource): Result<Track?>
 
     // Streaming
@@ -311,6 +312,66 @@ class MusicRepositoryImpl(
             Result.success(piped.take(limit))
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    override suspend fun getRelatedTracks(track: Track, limit: Int): List<Track> = withContext(Dispatchers.IO) {
+        try {
+            val currentKey = "${normalizeForMatch(track.title)}|${normalizeForMatch(track.artist)}"
+            val primaryArtist = track.artist.substringBefore(",").substringBefore("&").trim()
+            val queries = buildList {
+                if (primaryArtist.isNotBlank() && !primaryArtist.equals("YouTube Music", ignoreCase = true)) {
+                    add("$primaryArtist hits")
+                }
+                if (!track.genre.isNullOrBlank()) {
+                    add("${track.genre} hits")
+                }
+                add("top hits")
+            }
+
+            val candidates = mutableListOf<Track>()
+            coroutineScope {
+                val jobs = queries.take(2).map { q ->
+                    async { JioSaavnHelper.searchSongs(q, 10) }
+                }
+                val deezerJob = async {
+                    if (primaryArtist.isNotBlank()) searchDeezer(primaryArtist, 8) else emptyList()
+                }
+                jobs.forEach { candidates.addAll(it.await()) }
+                candidates.addAll(deezerJob.await())
+            }
+
+            if (candidates.isEmpty()) {
+                candidates.addAll(YouTubeExtractorHelper.searchYouTubeMusic(primaryArtist.ifBlank { "top songs" }, 10))
+            }
+
+            val filtered = candidates
+                .filter { candidate ->
+                    val key = "${normalizeForMatch(candidate.title)}|${normalizeForMatch(candidate.artist)}"
+                    candidate.title.isNotBlank() &&
+                        key != currentKey &&
+                        normalizeForMatch(candidate.title) != normalizeForMatch(track.title)
+                }
+                .distinctBy { "${normalizeForMatch(it.title)}|${normalizeForMatch(it.artist)}" }
+                .take(limit)
+
+            // Pre-cache JioSaavn URLs we already fetched so next songs play instantly
+            filtered.forEach { related ->
+                if (related.source == TrackSource.JIOSAAVN && !related.streamUrl.isNullOrBlank()) {
+                    streamCache[related.id] = CachedStream(
+                        ResolvedStream(
+                            url = related.streamUrl,
+                            isPreviewOnly = false,
+                            qualityLabel = related.streamQualityLabel ?: "320kbps AAC"
+                        ),
+                        System.currentTimeMillis()
+                    )
+                }
+            }
+
+            filtered
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 
