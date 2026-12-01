@@ -1,6 +1,14 @@
 package com.mymusicapp
 
 import android.app.Application
+import android.content.Context
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import com.mymusicapp.data.api.ApiModule
 import com.mymusicapp.data.api.YouTubeExtractorHelper
 import com.mymusicapp.data.database.AppDatabase
 import com.mymusicapp.data.repository.MusicRepository
@@ -10,7 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class MyMusicApplication : Application() {
+class MyMusicApplication : Application(), SingletonImageLoader.Factory {
 
     private val supervisorJob = SupervisorJob()
     private val scope = CoroutineScope(supervisorJob + Dispatchers.Main.immediate)
@@ -51,6 +59,25 @@ class MyMusicApplication : Application() {
     fun getDatabase(): AppDatabase = appDatabase
 
     fun getRepository(): MusicRepository = musicRepository
+
+    override fun newImageLoader(context: Context): ImageLoader {
+        return ImageLoader.Builder(context)
+            .components {
+                add(OkHttpNetworkFetcherFactory(callFactory = { ApiModule.sharedOkHttpClient }))
+            }
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizePercent(context, 0.25)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(context.cacheDir.resolve("image_cache"))
+                    .maxSizeBytes(120L * 1024 * 1024)
+                    .build()
+            }
+            .build()
+    }
 
     override fun onTerminate() {
         supervisorJob.cancel()

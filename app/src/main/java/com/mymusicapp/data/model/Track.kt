@@ -1,10 +1,12 @@
 package com.mymusicapp.data.model
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import androidx.room.TypeConverters
 import kotlinx.serialization.Serializable
 
+@Immutable
 @Serializable
 data class Track(
     val id: String,
@@ -43,6 +45,7 @@ enum class TrackSource {
     UNKNOWN
 }
 
+@Immutable
 @Serializable
 data class LyricLine(
     val timestamp: Long,

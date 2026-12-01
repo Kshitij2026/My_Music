@@ -28,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -80,15 +81,24 @@ fun ListenNowScreen(
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
         } else {
+            val heroList = remember(spotifyTopCharts, listenNowTracks) {
+                spotifyTopCharts.ifEmpty { listenNowTracks }
+            }
+            val recentList = remember(recentlyPlayed) { recentlyPlayed.take(10) }
+            val picksList = remember(listenNowTracks) { listenNowTracks.take(12) }
+            val releaseList = remember(newReleases, listenNowTracks) {
+                newReleases.ifEmpty { listenNowTracks.drop(12).take(12) }
+            }
+            val curatedMixes = remember { getCuratedMixes() }
+
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 6.dp, bottom = 180.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp)
             ) {
-                val heroList = spotifyTopCharts.ifEmpty { listenNowTracks }
                 val heroTrack = heroList.firstOrNull()
                 if (heroTrack != null) {
-                    item {
+                    item(key = "hero", contentType = "hero") {
                         FeaturedHeroCard(
                             track = heroTrack,
                             glassEnabled = glassEnabled,
@@ -97,15 +107,15 @@ fun ListenNowScreen(
                     }
                 }
 
-                if (recentlyPlayed.isNotEmpty()) {
-                    item {
+                if (recentList.isNotEmpty()) {
+                    item(key = "recent", contentType = "track_row") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SectionHeader(
                                 title = "Recently Played",
                                 onSeeAllClick = onNavigateToLibrary
                             )
                             HorizontalTrackList(
-                                tracks = recentlyPlayed.take(10),
+                                tracks = recentList,
                                 playerViewModel = playerViewModel
                             )
                         }
@@ -113,7 +123,7 @@ fun ListenNowScreen(
                 }
 
                 if (spotifyTopCharts.isNotEmpty()) {
-                    item {
+                    item(key = "spotify_top", contentType = "track_row") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SectionHeader(
                                 title = "Spotify Global Top 50",
@@ -130,7 +140,7 @@ fun ListenNowScreen(
                 }
 
                 if (youtubeTrending.isNotEmpty()) {
-                    item {
+                    item(key = "youtube_trending", contentType = "track_row") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SectionHeader(
                                 title = "YouTube Music Trending",
@@ -144,21 +154,21 @@ fun ListenNowScreen(
                     }
                 }
 
-                if (listenNowTracks.isNotEmpty()) {
-                    item {
+                if (picksList.isNotEmpty()) {
+                    item(key = "top_picks", contentType = "track_row") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SectionHeader(
                                 title = "Top Picks For You",
                                 onSeeAllClick = { onMoodClick("top hits") }
                             )
                             HorizontalTrackList(
-                                tracks = listenNowTracks.take(12),
+                                tracks = picksList,
                                 playerViewModel = playerViewModel
                             )
                         }
                     }
                 } else if (spotifyTopCharts.isEmpty()) {
-                    item {
+                    item(key = "retry_home", contentType = "retry") {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -178,19 +188,18 @@ fun ListenNowScreen(
                     }
                 }
 
-                item {
+                item(key = "made_for_you", contentType = "album_row") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SectionHeader(title = "Made For You")
                         HorizontalAlbumList(
-                            albums = getCuratedMixes(),
+                            albums = curatedMixes,
                             onClick = { album -> onMoodClick(album.query) }
                         )
                     }
                 }
 
-                val releaseList = newReleases.ifEmpty { listenNowTracks.drop(12).take(12) }
                 if (releaseList.isNotEmpty()) {
-                    item {
+                    item(key = "new_releases", contentType = "track_row") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SectionHeader(
                                 title = "New Releases",

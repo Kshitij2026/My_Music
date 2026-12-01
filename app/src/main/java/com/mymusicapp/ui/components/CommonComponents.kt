@@ -128,7 +128,7 @@ fun GlassSurface(
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = border,
-        shadowElevation = if (glassEnabled) 10.dp else 2.dp
+        shadowElevation = 0.dp
     ) {
         Box(modifier = Modifier.background(glassBrush)) {
             content()
@@ -171,7 +171,8 @@ fun NothingBrandHeader(
             Text(
                 text = title,
                 style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
@@ -346,7 +347,6 @@ fun TrackArtwork(
         else ImageRequest.Builder(context)
             .data(artworkUrl)
             .size(decodeSizePx)
-            .crossfade(160)
             .build()
     }
 
@@ -395,7 +395,8 @@ fun SectionHeader(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
             )
             if (onSeeAllClick != null) {
                 Icon(
@@ -471,6 +472,7 @@ fun TrackCard(
         Text(
             text = track.title,
             style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth()
@@ -528,6 +530,7 @@ fun PlaylistCard(
         Text(
             text = playlist.name,
             style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth()
@@ -696,6 +699,7 @@ fun AlbumCard(
         Text(
             text = album.title,
             style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

@@ -69,9 +69,15 @@ class PlayerViewModel(
     init {
         viewModelScope.launch {
             while (true) {
-                playbackService?.let { service ->
-                    _currentPosition.value = service.getCurrentPosition()
-                    _totalDuration.value = service.getDuration()
+                val shouldPoll = _playbackState.value == MediaPlaybackService.PlaybackState.PLAYING ||
+                    _totalDuration.value <= 0L
+                if (shouldPoll) {
+                    playbackService?.let { service ->
+                        val pos = service.getCurrentPosition()
+                        val dur = service.getDuration()
+                        if (pos != _currentPosition.value) _currentPosition.value = pos
+                        if (dur != _totalDuration.value) _totalDuration.value = dur
+                    }
                 }
                 delay(500)
             }

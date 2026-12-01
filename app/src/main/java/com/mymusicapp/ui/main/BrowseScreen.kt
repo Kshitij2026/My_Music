@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -43,6 +44,7 @@ fun BrowseScreen(
 ) {
     val categories by viewModel.browseCategories.collectAsStateWithLifecycle()
     val categoryTracks by viewModel.categoryTracks.collectAsStateWithLifecycle()
+    val categoryPairs = remember(categories) { categories.chunked(2) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         BrowseHeader(
@@ -55,14 +57,14 @@ fun BrowseScreen(
             contentPadding = PaddingValues(top = 6.dp, bottom = 180.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            item {
+            item(key = "category_grid", contentType = "category_grid") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    categories.chunked(2).forEachIndexed { rowIdx, pair ->
+                    categoryPairs.forEachIndexed { rowIdx, pair ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -85,7 +87,11 @@ fun BrowseScreen(
                 }
             }
 
-            items(categories, key = { it.id }) { category ->
+            items(
+                items = categories,
+                key = { it.id },
+                contentType = { "browse_section" }
+            ) { category ->
                 LaunchedEffect(category.id) {
                     viewModel.loadCategoryTracks(category)
                 }

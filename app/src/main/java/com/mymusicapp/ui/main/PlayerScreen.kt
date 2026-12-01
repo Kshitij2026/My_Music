@@ -101,8 +101,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.palette.graphics.Palette
-import coil3.ImageLoader
 import coil3.compose.AsyncImage
+import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
@@ -128,8 +128,6 @@ fun PlayerScreen(
 ) {
     val currentTrack by playerViewModel.currentTrack.collectAsStateWithLifecycle()
     val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
-    val currentPosition by playerViewModel.currentPosition.collectAsStateWithLifecycle()
-    val totalDuration by playerViewModel.totalDuration.collectAsStateWithLifecycle()
     val lyrics by playerViewModel.lyrics.collectAsStateWithLifecycle()
     val isLoadingLyrics by playerViewModel.isLoadingLyrics.collectAsStateWithLifecycle()
     val queue by playerViewModel.queue.collectAsStateWithLifecycle()
@@ -158,10 +156,10 @@ fun PlayerScreen(
             try {
                 val request = ImageRequest.Builder(context)
                     .data(url)
-                    .size(256, 256)
+                    .size(160, 160)
                     .allowHardware(false)
                     .build()
-                val result = ImageLoader(context).execute(request)
+                val result = context.imageLoader.execute(request)
                 if (result is SuccessResult) {
                     extractDominantColors(result.image.toBitmap())
                 } else {
@@ -207,21 +205,26 @@ fun PlayerScreen(
             .background(Color(0xFF14171A))
     ) {
         if (ambientModeEnabled) {
-            // Soft luminous Apple-Music-style ambient background matching reference
+            // GPU-friendly Apple-Music-style ambient background: tiny decoded art + static blur + gentle glow
             val artUrl = currentTrack?.artworkUrl
             if (!artUrl.isNullOrBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Crossfade(targetState = artUrl, animationSpec = tween(700), label = "ambientBlur") { url ->
+                Crossfade(targetState = artUrl, animationSpec = tween(550), label = "ambientBlur") { url ->
+                    val backdropRequest = remember(url) {
+                        ImageRequest.Builder(context)
+                            .data(url)
+                            .size(144)
+                            .build()
+                    }
                     AsyncImage(
-                        model = url,
+                        model = backdropRequest,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
-                            .blur(100.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                            .blur(38.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
                             .graphicsLayer {
-                                val s = if (isPlaying) 1.38f * ambientPulse else 1.32f
-                                scaleX = s
-                                scaleY = s
+                                scaleX = 1.25f
+                                scaleY = 1.25f
                             }
                             .alpha(0.85f)
                     )
@@ -319,10 +322,10 @@ fun PlayerScreen(
                     modifier = Modifier.weight(1f, fill = false)
                 )
             } else {
-                PlayerLyricsSection(
+                PlayerLyricsContainer(
+                    playerViewModel = playerViewModel,
                     lyrics = lyrics,
                     isLoading = isLoadingLyrics,
-                    currentPosition = currentPosition,
                     dominantColors = dominantColors,
                     modifier = Modifier.weight(1f)
                 )
@@ -346,11 +349,7 @@ fun PlayerScreen(
                     )
                 }
 
-                AppleMusicProgressBar(
-                    currentPosition = currentPosition,
-                    totalDuration = totalDuration,
-                    onSeek = { playerViewModel.seekTo(it) }
-                )
+                PlayerProgressSection(playerViewModel = playerViewModel)
 
                 // Clean Apple Music transport controls
                 Row(
@@ -606,11 +605,10 @@ fun PlayerArtworkSection(
                 .graphicsLayer {
                     scaleX = artworkScale
                     scaleY = artworkScale
-                }
-                .shadow(
-                    elevation = if (isPlaying) 24.dp else 8.dp,
+                    shadowElevation = if (isPlaying) 24f else 8f
                     shape = RoundedCornerShape(14.dp)
-                ),
+                    clip = true
+                },
             shape = RoundedCornerShape(14.dp)
         )
     }
@@ -752,6 +750,35 @@ fun PlayerTrackInfoRow(
             }
         }
     }
+}
+
+@Composable
+private fun PlayerProgressSection(playerViewModel: PlayerViewModel) {
+    val currentPosition by playerViewModel.currentPosition.collectAsStateWithLifecycle()
+    val totalDuration by playerViewModel.totalDuration.collectAsStateWithLifecycle()
+    AppleMusicProgressBar(
+        currentPosition = currentPosition,
+        totalDuration = totalDuration,
+        onSeek = { playerViewModel.seekTo(it) }
+    )
+}
+
+@Composable
+private fun PlayerLyricsContainer(
+    playerViewModel: PlayerViewModel,
+    lyrics: List<LyricLine>,
+    isLoading: Boolean,
+    dominantColors: DominantColors?,
+    modifier: Modifier = Modifier
+) {
+    val currentPosition by playerViewModel.currentPosition.collectAsStateWithLifecycle()
+    PlayerLyricsSection(
+        lyrics = lyrics,
+        isLoading = isLoading,
+        currentPosition = currentPosition,
+        dominantColors = dominantColors,
+        modifier = modifier
+    )
 }
 
 @Composable

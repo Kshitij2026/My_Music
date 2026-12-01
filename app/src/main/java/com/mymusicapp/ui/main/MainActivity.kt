@@ -15,6 +15,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -100,6 +107,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        preferHighRefreshRate()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -131,6 +139,21 @@ class MainActivity : ComponentActivity() {
             unbindService(serviceConnection)
             playerViewModel.detachService()
             isServiceBound = false
+        }
+    }
+
+    private fun preferHighRefreshRate() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val activeDisplay = display ?: return
+            val currentMode = activeDisplay.mode
+            val bestMode = activeDisplay.supportedModes
+                .filter { it.physicalWidth == currentMode.physicalWidth && it.physicalHeight == currentMode.physicalHeight }
+                .maxByOrNull { it.refreshRate }
+            if (bestMode != null && bestMode.modeId != currentMode.modeId) {
+                window.attributes = window.attributes.apply {
+                    preferredDisplayModeId = bestMode.modeId
+                }
+            }
         }
     }
 
@@ -184,7 +207,7 @@ fun AppRoot(
         }
     }
 
-    Box(
+    Surface(
         modifier = Modifier
             .fillMaxSize()
             .background(
@@ -210,8 +233,11 @@ fun AppRoot(
                         )
                     )
                 }
-            )
+            ),
+        color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground
     ) {
+        Box(modifier = Modifier.fillMaxSize()) {
         // Content spans full height so scrolling cards visibly pass underneath the floating Glass bars
         Box(
             modifier = Modifier
@@ -220,7 +246,11 @@ fun AppRoot(
         ) {
             NavHost(
                 navController = navController,
-                startDestination = "listen_now"
+                startDestination = "listen_now",
+                enterTransition = { fadeIn(animationSpec = tween(140)) },
+                exitTransition = { fadeOut(animationSpec = tween(100)) },
+                popEnterTransition = { fadeIn(animationSpec = tween(140)) },
+                popExitTransition = { fadeOut(animationSpec = tween(100)) }
             ) {
                 composable("listen_now") {
                     ListenNowScreen(
@@ -263,7 +293,21 @@ fun AppRoot(
                         onAppearanceClick = { showAppearanceSheet = true }
                     )
                 }
-                composable("player") {
+                composable(
+                    route = "player",
+                    enterTransition = {
+                        slideInVertically(
+                            animationSpec = tween(240, easing = FastOutSlowInEasing),
+                            initialOffsetY = { it / 2 }
+                        ) + fadeIn(animationSpec = tween(180))
+                    },
+                    exitTransition = {
+                        slideOutVertically(
+                            animationSpec = tween(200, easing = FastOutSlowInEasing),
+                            targetOffsetY = { it / 2 }
+                        ) + fadeOut(animationSpec = tween(150))
+                    }
+                ) {
                     PlayerScreen(
                         playerViewModel = playerViewModel,
                         glassEffectEnabled = glassEffectEnabled,
@@ -328,6 +372,7 @@ fun AppRoot(
                 .navigationBarsPadding()
                 .padding(bottom = if (isPlayerOpen) 16.dp else 148.dp)
         )
+        }
     }
 
     if (showAppearanceSheet) {

@@ -316,7 +316,11 @@ fun SearchResultsList(
         contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 180.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        itemsIndexed(tracks, key = { index, track -> "${track.id}_$index" }) { index, track ->
+        itemsIndexed(
+            items = tracks,
+            key = { index, track -> "${track.id}_$index" },
+            contentType = { _, _ -> "search_result" }
+        ) { index, track ->
             SearchResultItem(
                 track = track,
                 isFavorite = favoriteIds.contains(track.id),
@@ -375,6 +379,7 @@ fun SearchResultItem(
                 text = track.title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -500,7 +505,8 @@ fun SearchSuggestions(
                 Text(
                     text = "Charts & Genres",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(quickPicks) { (label, query) ->
@@ -524,7 +530,8 @@ fun SearchSuggestions(
                     Text(
                         text = "Recent Searches",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                     TextButton(onClick = onClearRecent) {
                         Text("Clear")
@@ -550,6 +557,7 @@ fun SearchSuggestions(
                     Text(
                         text = query,
                         style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
                     Icon(
