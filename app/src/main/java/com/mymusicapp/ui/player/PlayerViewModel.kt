@@ -5,14 +5,17 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import com.mymusicapp.data.model.LyricLine
+import com.mymusicapp.data.model.PlaylistEntity
 import com.mymusicapp.data.model.Track
 import com.mymusicapp.data.repository.MusicRepository
 import com.mymusicapp.data.repository.Result
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class PlayerViewModel(
@@ -57,6 +60,9 @@ class PlayerViewModel(
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage
 
+    val playlists: StateFlow<List<PlaylistEntity>> = repository.getAllPlaylists()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private var pendingPlayRequest: PendingPlayRequest? = null
 
     private data class PendingPlayRequest(
@@ -69,9 +75,8 @@ class PlayerViewModel(
     init {
         viewModelScope.launch {
             while (true) {
-                val shouldPoll = _playbackState.value == MediaPlaybackService.PlaybackState.PLAYING ||
-                    _totalDuration.value <= 0L
-                if (shouldPoll) {
+                val isPlayingNow = _playbackState.value == MediaPlaybackService.PlaybackState.PLAYING
+                if (isPlayingNow || _totalDuration.value <= 0L) {
                     playbackService?.let { service ->
                         val pos = service.getCurrentPosition()
                         val dur = service.getDuration()
@@ -79,7 +84,7 @@ class PlayerViewModel(
                         if (dur != _totalDuration.value) _totalDuration.value = dur
                     }
                 }
-                delay(500)
+                delay(if (isPlayingNow) 200L else 500L)
             }
         }
     }
@@ -213,6 +218,23 @@ class PlayerViewModel(
     fun downloadTrack(track: Track) {
         viewModelScope.launch {
             repository.startDownload(track)
+        }
+    }
+
+    fun addTrackToPlaylist(playlistId: Long, track: Track) {
+        viewModelScope.launch {
+            repository.addTrackToPlaylist(playlistId, track)
+        }
+    }
+
+    fun createPlaylistWithTrack(name: String, track: Track) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            val res = repository.createPlaylist(trimmed, "", track.artworkUrl)
+            if (res is Result.Success) {
+                repository.addTrackToPlaylist(res.value, track)
+            }
         }
     }
 

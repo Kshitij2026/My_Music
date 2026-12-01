@@ -50,7 +50,13 @@ interface TrackDao {
     suspend fun updateDownloadStatus(trackId: String, isDownloaded: Boolean, localFilePath: String?): Int
 
     @Query("SELECT * FROM tracks WHERE lastPlayedAt > 0 ORDER BY lastPlayedAt DESC LIMIT :limit")
-    fun getRecentlyPlayedTracks(limit: Int = 20): Flow<List<TrackEntity>>
+    fun getRecentlyPlayedTracks(limit: Int = 50): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks WHERE id IN (:ids)")
+    fun getTracksByIdsFlow(ids: List<String>): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks WHERE id IN (:ids)")
+    suspend fun getTracksByIds(ids: List<String>): List<TrackEntity>
 
     @Query("UPDATE tracks SET lastPlayedAt = :timestamp WHERE id = :trackId")
     suspend fun updateLastPlayedAt(trackId: String, timestamp: Long): Int
@@ -135,6 +141,9 @@ interface PlaylistDao {
 
     @Query("SELECT * FROM playlists WHERE id = :playlistId")
     suspend fun getPlaylistById(playlistId: Long): PlaylistEntity?
+
+    @Query("SELECT * FROM playlists WHERE id = :playlistId")
+    fun getPlaylistByIdFlow(playlistId: Long): Flow<PlaylistEntity?>
 
     @Query("SELECT * FROM playlists ORDER BY dateModified DESC")
     fun getAllPlaylists(): Flow<List<PlaylistEntity>>

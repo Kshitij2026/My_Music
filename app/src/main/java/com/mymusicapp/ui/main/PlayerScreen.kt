@@ -4,21 +4,16 @@ import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +37,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -91,6 +87,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -110,6 +107,7 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import com.mymusicapp.data.model.LyricLine
 import com.mymusicapp.data.model.Track
+import com.mymusicapp.ui.components.AddToPlaylistSheet
 import com.mymusicapp.ui.components.AmbientArtworkBackground
 import com.mymusicapp.ui.components.DominantColors
 import com.mymusicapp.ui.components.TrackArtwork
@@ -138,6 +136,7 @@ fun PlayerScreen(
     val volume by playerViewModel.volume.collectAsStateWithLifecycle()
     val isFavorite by playerViewModel.isFavorite(currentTrack?.id.orEmpty())
         .collectAsStateWithLifecycle(initialValue = false)
+    val playlists by playerViewModel.playlists.collectAsStateWithLifecycle()
 
     val isPlaying = playbackState == MediaPlaybackService.PlaybackState.PLAYING
     val isBuffering = playbackState == MediaPlaybackService.PlaybackState.BUFFERING
@@ -145,6 +144,7 @@ fun PlayerScreen(
     var dominantColors by remember { mutableStateOf<DominantColors?>(null) }
     var showLyrics by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
+    var playlistPickerTrack by remember { mutableStateOf<Track?>(null) }
 
     Box(
         modifier = Modifier
@@ -216,6 +216,7 @@ fun PlayerScreen(
                         onFavoriteClick = { playerViewModel.toggleFavorite(track) },
                         onDownloadClick = { playerViewModel.downloadTrack(track) },
                         onAddToQueueClick = { playerViewModel.addToQueue(track) },
+                        onAddToPlaylistClick = { playlistPickerTrack = track },
                         onToggleGlassEffect = onToggleGlassEffect,
                         onToggleAmbientMode = onToggleAmbientMode
                     )
@@ -444,6 +445,22 @@ fun PlayerScreen(
                 }
             }
         }
+
+        playlistPickerTrack?.let { selected ->
+            AddToPlaylistSheet(
+                track = selected,
+                playlists = playlists,
+                onAddToPlaylist = { playlistId ->
+                    playerViewModel.addTrackToPlaylist(playlistId, selected)
+                    playlistPickerTrack = null
+                },
+                onCreateAndAdd = { name ->
+                    playerViewModel.createPlaylistWithTrack(name, selected)
+                    playlistPickerTrack = null
+                },
+                onDismiss = { playlistPickerTrack = null }
+            )
+        }
     }
 }
 
@@ -495,6 +512,7 @@ fun PlayerTrackInfoRow(
     onFavoriteClick: () -> Unit,
     onDownloadClick: () -> Unit,
     onAddToQueueClick: () -> Unit,
+    onAddToPlaylistClick: () -> Unit,
     onToggleGlassEffect: (Boolean) -> Unit,
     onToggleAmbientMode: (Boolean) -> Unit
 ) {
@@ -581,6 +599,14 @@ fun PlayerTrackInfoRow(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false }
                     ) {
+                        DropdownMenuItem(
+                            text = { Text("Add to Playlist") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onAddToPlaylistClick()
+                            }
+                        )
                         DropdownMenuItem(
                             text = { Text("Download Track") },
                             leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
@@ -818,11 +844,25 @@ fun PlayerLyricsSection(
     }
     val listState = rememberLazyListState()
 
-    // Auto-scroll active synced line smoothly toward the upper-middle of the viewport
+    // Smoothly glide active lyric line into the upper-third viewport without layout thrashing
     LaunchedEffect(currentLineIndex, lyrics.size) {
-        if (currentLineIndex >= 0 && currentLineIndex < lyrics.size) {
-            val targetIndex = (currentLineIndex - 1).coerceAtLeast(0)
-            listState.animateScrollToItem(index = targetIndex)
+        if (currentLineIndex in lyrics.indices && !listState.isScrollInProgress) {
+            val layoutInfo = listState.layoutInfo
+            val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == currentLineIndex }
+            val desiredTopOffset = (layoutInfo.viewportSize.height * 0.28f).toInt()
+            if (visibleItem != null) {
+                val delta = (visibleItem.offset - desiredTopOffset).toFloat()
+                if (kotlin.math.abs(delta) > 6f) {
+                    listState.animateScrollBy(
+                        value = delta,
+                        animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing)
+                    )
+                }
+            } else {
+                listState.animateScrollToItem(
+                    index = (currentLineIndex - 1).coerceAtLeast(0)
+                )
+            }
         }
     }
 
@@ -890,21 +930,36 @@ fun LyricLineItem(
     highlightColor: Color,
     onClick: () -> Unit = {}
 ) {
+    val scale by animateFloatAsState(
+        targetValue = if (isCurrent) 1.08f else 0.92f,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "lyricScale"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (isCurrent) highlightColor else Color.White.copy(alpha = 0.44f),
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "lyricColor"
+    )
+
     Text(
         text = if (line.text.isBlank()) "♪" else line.text,
         style = MaterialTheme.typography.bodyLarge.copy(
-            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-            fontSize = if (isCurrent) 22.sp else 17.sp,
-            lineHeight = 28.sp
+            fontWeight = FontWeight.Bold,
+            fontSize = 19.sp,
+            lineHeight = 27.sp
         ),
-        color = if (isCurrent) highlightColor else Color.White.copy(alpha = 0.45f),
+        color = textColor,
         textAlign = TextAlign.Start,
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin(0f, 0.5f)
+            }
             .clip(RoundedCornerShape(8.dp))
             .clickable { onClick() }
             .padding(vertical = 4.dp, horizontal = 4.dp)
-            .animateContentSize()
     )
 }
 

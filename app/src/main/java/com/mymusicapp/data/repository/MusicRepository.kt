@@ -22,10 +22,13 @@ import com.mymusicapp.data.model.TrackEntity
 import com.mymusicapp.data.model.TrackSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -110,7 +113,7 @@ interface MusicRepository {
 
     // Local Database
     fun getDownloadedTracks(): Flow<List<Track>>
-    fun getRecentlyPlayedTracks(limit: Int = 20): Flow<List<Track>>
+    fun getRecentlyPlayedTracks(limit: Int = 50): Flow<List<Track>>
     suspend fun recordTrackPlayed(track: Track)
     suspend fun getTrackByIdLocal(trackId: String): Track?
     suspend fun insertTrack(track: Track, isDownloaded: Boolean, localFilePath: String?)
@@ -133,10 +136,12 @@ interface MusicRepository {
 
     // Playlists
     fun getAllPlaylists(): Flow<List<PlaylistEntity>>
+    fun getPlaylistTracks(playlistId: Long): Flow<List<Track>>
     suspend fun createPlaylist(name: String, description: String, artworkUrl: String): Result<Long>
     suspend fun updatePlaylist(playlist: PlaylistEntity)
     suspend fun deletePlaylist(playlistId: Long)
     suspend fun addTrackToPlaylist(playlistId: Long, trackId: String)
+    suspend fun addTrackToPlaylist(playlistId: Long, track: Track)
     suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: String)
 }
 
@@ -1065,6 +1070,21 @@ class MusicRepositoryImpl(
         return playlistDao.getAllPlaylists()
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun getPlaylistTracks(playlistId: Long): Flow<List<Track>> {
+        return playlistDao.getPlaylistByIdFlow(playlistId).flatMapLatest { playlist ->
+            val orderedIds = playlist?.trackIdList.orEmpty()
+            if (orderedIds.isEmpty()) {
+                flowOf(emptyList())
+            } else {
+                trackDao.getTracksByIdsFlow(orderedIds).map { entities ->
+                    val byId = entities.associateBy { it.id }
+                    orderedIds.mapNotNull { id -> byId[id]?.let { TrackEntity.toTrack(it) } }
+                }
+            }
+        }
+    }
+
     override suspend fun createPlaylist(name: String, description: String, artworkUrl: String): Result<Long> {
         return try {
             val playlist = PlaylistEntity(
@@ -1090,16 +1110,39 @@ class MusicRepositoryImpl(
     override suspend fun addTrackToPlaylist(playlistId: Long, trackId: String) {
         val playlist = playlistDao.getPlaylistById(playlistId)
         playlist?.let {
-            val trackIds = it.trackIds.split(",").filter { id -> id.isNotBlank() }.toMutableSet()
-            trackIds.add(trackId)
+            val trackIds = it.trackIdList.toMutableList()
+            if (!trackIds.contains(trackId)) {
+                trackIds.add(trackId)
+                playlistDao.updatePlaylistTracks(playlistId, trackIds.joinToString(","), System.currentTimeMillis())
+            }
+        }
+    }
+
+    override suspend fun addTrackToPlaylist(playlistId: Long, track: Track) {
+        if (trackDao.getTrackById(track.id) == null) {
+            trackDao.insertTrack(TrackEntity.fromTrack(track))
+        }
+        val playlist = playlistDao.getPlaylistById(playlistId) ?: return
+        val trackIds = playlist.trackIdList.toMutableList()
+        if (!trackIds.contains(track.id)) {
+            trackIds.add(track.id)
             playlistDao.updatePlaylistTracks(playlistId, trackIds.joinToString(","), System.currentTimeMillis())
+        }
+        if (playlist.artworkUrl.isBlank() && track.artworkUrl.isNotBlank()) {
+            playlistDao.updatePlaylistInfo(
+                playlistId = playlistId,
+                name = playlist.name,
+                description = playlist.description,
+                artworkUrl = track.artworkUrl,
+                dateModified = System.currentTimeMillis()
+            )
         }
     }
 
     override suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: String) {
         val playlist = playlistDao.getPlaylistById(playlistId)
         playlist?.let {
-            val trackIds = it.trackIds.split(",").filter { id -> id.isNotBlank() }.toMutableSet()
+            val trackIds = it.trackIdList.toMutableList()
             trackIds.remove(trackId)
             playlistDao.updatePlaylistTracks(playlistId, trackIds.joinToString(","), System.currentTimeMillis())
         }

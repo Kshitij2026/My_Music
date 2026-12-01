@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mymusicapp.data.api.SpotifyEmbedHelper
 import com.mymusicapp.data.model.Track
+import com.mymusicapp.ui.components.AddToPlaylistSheet
 import com.mymusicapp.ui.components.GlassSurface
 import com.mymusicapp.ui.components.NothingBrandHeader
 import com.mymusicapp.ui.components.TrackArtwork
@@ -311,6 +313,9 @@ fun SearchResultsList(
     onToggleFavorite: (Track) -> Unit,
     onDownload: (Track) -> Unit
 ) {
+    val playlists by playerViewModel.playlists.collectAsStateWithLifecycle()
+    var playlistPickerTrack by remember { mutableStateOf<Track?>(null) }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 180.dp),
@@ -339,10 +344,27 @@ fun SearchResultsList(
                     )
                 },
                 onAddToQueueClick = { playerViewModel.addToQueue(track) },
+                onAddToPlaylistClick = { playlistPickerTrack = track },
                 onToggleFavorite = { onToggleFavorite(track) },
                 onDownloadClick = { onDownload(track) }
             )
         }
+    }
+
+    playlistPickerTrack?.let { selected ->
+        AddToPlaylistSheet(
+            track = selected,
+            playlists = playlists,
+            onAddToPlaylist = { playlistId ->
+                playerViewModel.addTrackToPlaylist(playlistId, selected)
+                playlistPickerTrack = null
+            },
+            onCreateAndAdd = { name ->
+                playerViewModel.createPlaylistWithTrack(name, selected)
+                playlistPickerTrack = null
+            },
+            onDismiss = { playlistPickerTrack = null }
+        )
     }
 }
 
@@ -352,6 +374,7 @@ fun SearchResultItem(
     isFavorite: Boolean,
     onClick: () -> Unit,
     onAddToQueueClick: () -> Unit,
+    onAddToPlaylistClick: () -> Unit,
     onToggleFavorite: () -> Unit,
     onDownloadClick: () -> Unit
 ) {
@@ -444,6 +467,14 @@ fun SearchResultItem(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false }
             ) {
+                DropdownMenuItem(
+                    text = { Text("Add to Playlist") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        onAddToPlaylistClick()
+                    }
+                )
                 DropdownMenuItem(
                     text = { Text("Add to Queue") },
                     leadingIcon = { Icon(Icons.Filled.AddCircleOutline, contentDescription = null) },

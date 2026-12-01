@@ -108,7 +108,7 @@ class MainViewModel(
     val favoriteTracks: StateFlow<List<Track>> = repository.getFavoriteTracks()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val recentlyPlayed: StateFlow<List<Track>> = repository.getRecentlyPlayedTracks()
+    val recentlyPlayed: StateFlow<List<Track>> = repository.getRecentlyPlayedTracks(50)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
@@ -344,6 +344,31 @@ class MainViewModel(
         if (name.isBlank()) return
         viewModelScope.launch {
             repository.createPlaylist(name.trim(), description.trim(), "")
+        }
+    }
+
+    fun getPlaylistTracks(playlistId: Long) = repository.getPlaylistTracks(playlistId)
+
+    fun addTrackToPlaylist(playlistId: Long, track: Track) {
+        viewModelScope.launch {
+            repository.addTrackToPlaylist(playlistId, track)
+        }
+    }
+
+    fun createPlaylistWithTrack(name: String, track: Track) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            val result = repository.createPlaylist(trimmed, "", track.artworkUrl)
+            if (result is Result.Success) {
+                repository.addTrackToPlaylist(result.value, track)
+            }
+        }
+    }
+
+    fun removeTrackFromPlaylist(playlistId: Long, trackId: String) {
+        viewModelScope.launch {
+            repository.removeTrackFromPlaylist(playlistId, trackId)
         }
     }
 
