@@ -47,6 +47,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,9 +56,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -70,7 +76,9 @@ import androidx.navigation.compose.rememberNavController
 import com.mymusicapp.MyMusicApplication
 import com.mymusicapp.ui.components.AmbientArtworkBackground
 import com.mymusicapp.ui.components.AppearanceSettingsSheet
+import com.mymusicapp.ui.components.GlassBackdropState
 import com.mymusicapp.ui.components.GlassSurface
+import com.mymusicapp.ui.components.LocalGlassBackdrop
 import com.mymusicapp.ui.player.MediaPlaybackService
 import com.mymusicapp.ui.player.PlayerViewModel
 import com.mymusicapp.ui.player.PlayerViewModelFactory
@@ -208,28 +216,66 @@ fun AppRoot(
         }
     }
 
+    val ambientLayer = rememberGraphicsLayer()
+    val chromeLayer = rememberGraphicsLayer()
+    val ambientBackdrop = remember(ambientLayer) { GlassBackdropState(ambientLayer) }
+    val chromeBackdrop = remember(chromeLayer) { GlassBackdropState(chromeLayer) }
+    val captureBackdrop = glassEffectEnabled && !isPlayerOpen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-        // Whole-app ambient artwork background (matching Now Playing across all screens)
-        AmbientArtworkBackground(
-            artworkUrl = currentTrack?.artworkUrl,
-            ambientEnabled = ambientModeEnabled,
-            darkThemeEnabled = darkThemeEnabled,
-            glassEffectEnabled = glassEffectEnabled,
-            isFullPlayer = false
-        )
-
-        // Content spans full height so scrolling cards visibly pass underneath the floating Glass bars
+        // Content container recorded for real Telegram-style frosted blur behind floating bottom chrome
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (isPlayerOpen) Modifier else Modifier.statusBarsPadding())
+                .then(
+                    if (captureBackdrop) {
+                        Modifier
+                            .onGloballyPositioned { chromeBackdrop.originInWindow = it.positionInWindow() }
+                            .drawWithContent {
+                                chromeBackdrop.layer.record {
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawLayer(chromeBackdrop.layer)
+                            }
+                    } else Modifier
+                )
         ) {
-            NavHost(
+            // Whole-app ambient artwork background (recorded separately so in-page GlassSurface blurs it cleanly)
+            AmbientArtworkBackground(
+                artworkUrl = currentTrack?.artworkUrl,
+                ambientEnabled = ambientModeEnabled,
+                darkThemeEnabled = darkThemeEnabled,
+                glassEffectEnabled = glassEffectEnabled,
+                isFullPlayer = false,
+                modifier = Modifier.then(
+                    if (captureBackdrop) {
+                        Modifier
+                            .onGloballyPositioned { ambientBackdrop.originInWindow = it.positionInWindow() }
+                            .drawWithContent {
+                                ambientBackdrop.layer.record {
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawLayer(ambientBackdrop.layer)
+                            }
+                    } else Modifier
+                )
+            )
+
+            // Content spans full height so scrolling cards visibly pass underneath the floating Glass bars
+            CompositionLocalProvider(
+                LocalGlassBackdrop provides if (captureBackdrop) ambientBackdrop else null
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (isPlayerOpen) Modifier else Modifier.statusBarsPadding())
+                ) {
+                    NavHost(
                 navController = navController,
                 startDestination = "listen_now",
                 enterTransition = { fadeIn(animationSpec = tween(140)) },
@@ -304,30 +350,35 @@ fun AppRoot(
                 }
             }
         }
+            }
+        }
 
-        // Soft backdrop fade behind floating bars so passing art tints the glass without obscuring text
+        // Floating MiniPlayer + BottomNavigationBar with real frosted backdrop blur over scrolling content
         if (!isPlayerOpen) {
             val fadeBase = if (darkThemeEnabled) Color(0xFF0A0A0E) else Color(0xFFF6F6FA)
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .then(
-                        if (glassEffectEnabled) {
-                            Modifier.background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        fadeBase.copy(alpha = 0.72f),
-                                        fadeBase.copy(alpha = 0.92f)
+            CompositionLocalProvider(
+                LocalGlassBackdrop provides if (captureBackdrop) chromeBackdrop else null
+            ) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .then(
+                            if (glassEffectEnabled) {
+                                Modifier.background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            fadeBase.copy(alpha = 0.08f),
+                                            fadeBase.copy(alpha = 0.24f)
+                                        )
                                     )
                                 )
-                            )
-                        } else {
-                            Modifier.background(MaterialTheme.colorScheme.surface)
-                        }
-                    )
-                    .navigationBarsPadding()
+                            } else {
+                                Modifier.background(MaterialTheme.colorScheme.surface)
+                            }
+                        )
+                        .navigationBarsPadding()
             ) {
                 currentTrack?.let { track ->
                     MiniPlayer(
@@ -347,6 +398,7 @@ fun AppRoot(
                     glassEnabled = glassEffectEnabled,
                     onTabClick = { route -> navigateToTab(route) }
                 )
+            }
             }
         }
 

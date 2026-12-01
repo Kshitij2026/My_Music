@@ -54,6 +54,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,13 +66,21 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,16 +101,28 @@ import com.mymusicapp.ui.theme.LocalDarkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+class GlassBackdropState(val layer: GraphicsLayer) {
+    var originInWindow by mutableStateOf(Offset.Zero)
+}
+
+val LocalGlassBackdrop = compositionLocalOf<GlassBackdropState?> { null }
+
 @Composable
 fun GlassSurface(
     glassEnabled: Boolean,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(18.dp),
     solidColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    blurRadius: Dp = 28.dp,
     content: @Composable () -> Unit
 ) {
     val isDark = LocalDarkTheme.current
     val outlineColor = MaterialTheme.colorScheme.outlineVariant
+    val backdrop = LocalGlassBackdrop.current
+    val blurBackdrop = if (glassEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) backdrop else null
+    val supportsRealBlur = blurBackdrop != null
+    var surfaceOrigin by remember { mutableStateOf(Offset.Zero) }
+
     val border = remember(glassEnabled, isDark, outlineColor) {
         if (glassEnabled) {
             BorderStroke(
@@ -109,13 +130,13 @@ fun GlassSurface(
                 brush = Brush.verticalGradient(
                     colors = if (isDark) {
                         listOf(
-                            Color.White.copy(alpha = 0.28f),
+                            Color.White.copy(alpha = 0.26f),
                             Color.White.copy(alpha = 0.08f),
                             Color.White.copy(alpha = 0.14f)
                         )
                     } else {
                         listOf(
-                            Color.White.copy(alpha = 0.95f),
+                            Color.White.copy(alpha = 0.92f),
                             Color.Black.copy(alpha = 0.08f)
                         )
                     }
@@ -126,24 +147,43 @@ fun GlassSurface(
         }
     }
 
-    val glassBrush = remember(glassEnabled, isDark, solidColor) {
+    val glassBrush = remember(glassEnabled, isDark, solidColor, supportsRealBlur) {
         if (glassEnabled) {
             if (isDark) {
-                // High-legibility Apple frosted dark glass (~86-92% opaque with subtle specular sheen)
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xDE2A2A32),
-                        Color(0xEB1B1B20),
-                        Color(0xF0141418)
+                if (supportsRealBlur) {
+                    // Telegram-style frosted charcoal tint layered over real RenderEffect backdrop blur
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0x9E20242E),
+                            Color(0xB5161922),
+                            Color(0xC212151C)
+                        )
                     )
-                )
+                } else {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xDE242731),
+                            Color(0xEB181B22),
+                            Color(0xF013151B)
+                        )
+                    )
+                }
             } else {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xEBFFFFFF),
-                        Color(0xE0F2F2F7)
+                if (supportsRealBlur) {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xB8FFFFFF),
+                            Color(0xCCF1F3F9)
+                        )
                     )
-                )
+                } else {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xEBFFFFFF),
+                            Color(0xE0F2F2F7)
+                        )
+                    )
+                }
             }
         } else {
             Brush.verticalGradient(listOf(solidColor, solidColor))
@@ -151,15 +191,40 @@ fun GlassSurface(
     }
 
     Surface(
-        modifier = modifier,
+        modifier = modifier.then(
+            if (supportsRealBlur) {
+                Modifier.onGloballyPositioned { coords ->
+                    surfaceOrigin = coords.positionInWindow()
+                }
+            } else Modifier
+        ),
         shape = shape,
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = border,
         shadowElevation = 0.dp
     ) {
-        Box(modifier = Modifier.background(glassBrush)) {
-            content()
+        Box(modifier = Modifier.clip(shape)) {
+            if (blurBackdrop != null) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .blur(blurRadius, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                        .drawBehind {
+                            if (blurBackdrop.layer.size.width > 0 && blurBackdrop.layer.size.height > 0) {
+                                translate(
+                                    left = blurBackdrop.originInWindow.x - surfaceOrigin.x,
+                                    top = blurBackdrop.originInWindow.y - surfaceOrigin.y
+                                ) {
+                                    drawLayer(blurBackdrop.layer)
+                                }
+                            }
+                        }
+                )
+            }
+            Box(modifier = Modifier.background(glassBrush)) {
+                content()
+            }
         }
     }
 }
@@ -870,12 +935,12 @@ fun AmbientArtworkBackground(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
-                            .blur(if (isFullPlayer) 38.dp else 44.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                            .blur(if (isFullPlayer) 38.dp else 48.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
                             .graphicsLayer {
                                 scaleX = 1.25f
                                 scaleY = 1.25f
                             }
-                            .alpha(if (isFullPlayer) 0.85f else if (darkThemeEnabled) 0.72f else 0.45f)
+                            .alpha(if (isFullPlayer) 0.85f else if (darkThemeEnabled) 0.78f else 0.50f)
                     )
                 }
             }
@@ -887,9 +952,9 @@ fun AmbientArtworkBackground(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    animatedMuted.copy(alpha = if (isFullPlayer) 0.55f else 0.46f),
-                                    animatedDarkMuted.copy(alpha = if (isFullPlayer) 0.65f else 0.62f),
-                                    Color(0xFF12151B).copy(alpha = if (isFullPlayer) 0.85f else 0.80f)
+                                    animatedMuted.copy(alpha = if (isFullPlayer) 0.55f else if (glassEffectEnabled) 0.36f else 0.46f),
+                                    animatedDarkMuted.copy(alpha = if (isFullPlayer) 0.65f else if (glassEffectEnabled) 0.48f else 0.62f),
+                                    Color(0xFF101319).copy(alpha = if (isFullPlayer) 0.85f else if (glassEffectEnabled) 0.64f else 0.80f)
                                 )
                             )
                         )
@@ -900,7 +965,7 @@ fun AmbientArtworkBackground(
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    animatedVibrant.copy(alpha = if (isFullPlayer) 0.28f else 0.20f),
+                                    animatedVibrant.copy(alpha = if (isFullPlayer) 0.28f else if (glassEffectEnabled) 0.24f else 0.18f),
                                     Color.Transparent
                                 )
                             )
@@ -917,6 +982,12 @@ fun AmbientArtworkBackground(
                                         Color.Black.copy(alpha = 0.18f),
                                         Color.Black.copy(alpha = 0.42f),
                                         Color.Black.copy(alpha = 0.62f)
+                                    )
+                                } else if (glassEffectEnabled) {
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.18f),
+                                        Color.Black.copy(alpha = 0.26f),
+                                        Color.Black.copy(alpha = 0.42f)
                                     )
                                 } else {
                                     listOf(

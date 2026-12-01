@@ -129,6 +129,23 @@ fun ListenNowScreen(
                             actionLabel = "Customize",
                             onSeeAllClick = { showGenreSheet = true }
                         )
+                        val isDark = com.mymusicapp.ui.theme.LocalDarkTheme.current
+                        val glassChipBorder = if (glassEnabled) {
+                            androidx.compose.foundation.BorderStroke(
+                                width = 0.75.dp,
+                                color = if (isDark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.10f)
+                            )
+                        } else null
+                        val glassChipColors = FilterChipDefaults.filterChipColors(
+                            containerColor = if (glassEnabled) {
+                                if (isDark) Color(0x66222630) else Color(0x99FFFFFF)
+                            } else Color.Transparent,
+                            labelColor = MaterialTheme.colorScheme.onSurface,
+                            iconColor = MaterialTheme.colorScheme.onSurface,
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = Color.White,
+                            selectedLeadingIconColor = Color.White
+                        )
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(horizontal = 16.dp)
@@ -138,6 +155,8 @@ fun ListenNowScreen(
                                     selected = false,
                                     onClick = { showGenreSheet = true },
                                     label = { Text("Pick Genres") },
+                                    border = glassChipBorder,
+                                    colors = glassChipColors,
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Filled.Tune,
@@ -153,6 +172,7 @@ fun ListenNowScreen(
                                     selected = isSelected,
                                     onClick = { viewModel.toggleGenre(genre.id) },
                                     label = { Text(genre.label) },
+                                    border = if (isSelected) null else glassChipBorder,
                                     leadingIcon = if (isSelected) {
                                         {
                                             Icon(
@@ -162,11 +182,7 @@ fun ListenNowScreen(
                                             )
                                         }
                                     } else null,
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = Color.White,
-                                        selectedLeadingIconColor = Color.White
-                                    )
+                                    colors = glassChipColors
                                 )
                             }
                         }
