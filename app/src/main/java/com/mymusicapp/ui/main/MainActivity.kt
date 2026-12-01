@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
@@ -33,7 +35,6 @@ import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -46,6 +47,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -147,17 +150,11 @@ fun AppRoot(
 
     val currentTrack by playerViewModel.currentTrack.collectAsStateWithLifecycle()
     val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
-    val currentPosition by playerViewModel.currentPosition.collectAsStateWithLifecycle()
-    val totalDuration by playerViewModel.totalDuration.collectAsStateWithLifecycle()
     val errorMessage by playerViewModel.errorMessage.collectAsStateWithLifecycle()
     val glassEffectEnabled by mainViewModel.glassEffectEnabled.collectAsStateWithLifecycle()
     val ambientModeEnabled by mainViewModel.ambientModeEnabled.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showAppearanceSheet by remember { mutableStateOf(false) }
-
-    val miniProgress = if (totalDuration > 0) {
-        (currentPosition.toFloat() / totalDuration.toFloat()).coerceIn(0f, 1f)
-    } else 0f
 
     LaunchedEffect(errorMessage) {
         val message = errorMessage ?: return@LaunchedEffect
@@ -165,48 +162,45 @@ fun AppRoot(
         playerViewModel.clearError()
     }
 
-    val navigateToTab = { route: String ->
-        navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
+    val navigateToTab = remember(navController) {
+        { route: String ->
+            navController.navigate(route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
             }
-            launchSingleTop = true
-            restoreState = true
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.surface,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        bottomBar = {
-            if (!isPlayerOpen) {
-                Column(modifier = Modifier.navigationBarsPadding()) {
-                    currentTrack?.let { track ->
-                        MiniPlayer(
-                            track = track,
-                            isPlaying = playbackState == MediaPlaybackService.PlaybackState.PLAYING,
-                            isBuffering = playbackState == MediaPlaybackService.PlaybackState.BUFFERING,
-                            progress = miniProgress,
-                            glassEnabled = glassEffectEnabled,
-                            onPlayPauseClick = { playerViewModel.playPause() },
-                            onNextClick = { playerViewModel.playNext() },
-                            onExpandClick = { navController.navigate("player") }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                if (glassEffectEnabled) {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF1A0D14),
+                            Color(0xFF0A0A0E),
+                            Color(0xFF0F1219)
                         )
-                    }
-
-                    BottomNavigationBar(
-                        currentRoute = currentRoute,
-                        glassEnabled = glassEffectEnabled,
-                        onTabClick = { route -> navigateToTab(route) }
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.surface,
+                            MaterialTheme.colorScheme.surface
+                        )
                     )
                 }
-            }
-        }
-    ) { innerPadding ->
+            )
+    ) {
+        // Content spans full height so scrolling cards visibly pass underneath the floating Glass bars
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .then(if (isPlayerOpen) Modifier else Modifier.statusBarsPadding())
         ) {
             NavHost(
                 navController = navController,
@@ -265,6 +259,57 @@ fun AppRoot(
                 }
             }
         }
+
+        // Subtle atmospheric gradient behind floating bars when Glass Mode is ON
+        if (!isPlayerOpen) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .then(
+                        if (glassEffectEnabled) {
+                            Modifier.background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.55f)
+                                    )
+                                )
+                            )
+                        } else {
+                            Modifier.background(MaterialTheme.colorScheme.surface)
+                        }
+                    )
+                    .navigationBarsPadding()
+            ) {
+                currentTrack?.let { track ->
+                    MiniPlayer(
+                        track = track,
+                        isPlaying = playbackState == MediaPlaybackService.PlaybackState.PLAYING,
+                        isBuffering = playbackState == MediaPlaybackService.PlaybackState.BUFFERING,
+                        playerViewModel = playerViewModel,
+                        glassEnabled = glassEffectEnabled,
+                        onPlayPauseClick = { playerViewModel.playPause() },
+                        onNextClick = { playerViewModel.playNext() },
+                        onExpandClick = { navController.navigate("player") }
+                    )
+                }
+
+                BottomNavigationBar(
+                    currentRoute = currentRoute,
+                    glassEnabled = glassEffectEnabled,
+                    onTabClick = { route -> navigateToTab(route) }
+                )
+            }
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = if (isPlayerOpen) 16.dp else 148.dp)
+        )
     }
 
     if (showAppearanceSheet) {
@@ -299,7 +344,7 @@ fun BottomNavigationBar(
 
     GlassSurface(
         glassEnabled = glassEnabled,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(26.dp),
         solidColor = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
             .fillMaxWidth()

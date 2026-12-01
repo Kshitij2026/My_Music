@@ -226,29 +226,36 @@ fun PlayerScreen(
             }
 
             // Soft multi-stop color wash so background matches the muted/warm/cool tones of artwork
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            animatedMuted.copy(alpha = 0.55f),
-                            animatedDarkMuted.copy(alpha = 0.65f),
-                            Color(0xFF1A2026).copy(alpha = 0.85f)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                animatedMuted.copy(alpha = 0.55f),
+                                animatedDarkMuted.copy(alpha = 0.65f),
+                                Color(0xFF1A2026).copy(alpha = 0.85f)
+                            )
                         )
                     )
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            animatedVibrant.copy(alpha = 0.30f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.5f, size.height * 0.36f),
-                        radius = size.width * 0.8f * if (isPlaying) ambientPulse else 1f
-                    ),
-                    radius = size.width * 0.85f,
-                    center = Offset(size.width * 0.5f, size.height * 0.36f)
-                )
-            }
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val s = if (isPlaying) ambientPulse else 1f
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                animatedVibrant.copy(alpha = 0.30f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
         } else {
             Box(
                 modifier = Modifier

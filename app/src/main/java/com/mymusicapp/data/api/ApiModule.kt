@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 object ApiModule {
 
     private val loggingInterceptor = HttpLoggingInterceptor().apply {
-        level = HttpLoggingInterceptor.Level.BASIC
+        level = HttpLoggingInterceptor.Level.NONE
     }
 
     val sharedOkHttpClient: OkHttpClient = OkHttpClient.Builder()

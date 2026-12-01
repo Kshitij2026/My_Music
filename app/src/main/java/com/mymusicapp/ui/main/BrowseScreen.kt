@@ -52,7 +52,7 @@ fun BrowseScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 180.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             item {

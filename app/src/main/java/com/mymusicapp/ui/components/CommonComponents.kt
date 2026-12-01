@@ -39,8 +39,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,12 +49,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.mymusicapp.data.model.PlaylistEntity
 import com.mymusicapp.data.model.Track
 import com.mymusicapp.ui.main.MainViewModel
@@ -64,40 +67,70 @@ import com.mymusicapp.ui.player.PlayerViewModel
 fun GlassSurface(
     glassEnabled: Boolean,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(16.dp),
+    shape: Shape = RoundedCornerShape(18.dp),
     solidColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     content: @Composable () -> Unit
 ) {
     val isDark = isSystemInDarkTheme()
-    val containerColor = if (glassEnabled) {
-        if (isDark) Color(0xAA1C1C20) else Color(0xCCF2F2F7)
-    } else {
-        solidColor
-    }
-    val border = if (glassEnabled) {
-        BorderStroke(
-            width = 0.75.dp,
-            brush = Brush.verticalGradient(
-                colors = if (isDark) {
-                    listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f))
-                } else {
-                    listOf(Color.White.copy(alpha = 0.85f), Color.Black.copy(alpha = 0.08f))
-                }
+    val border = remember(glassEnabled, isDark) {
+        if (glassEnabled) {
+            BorderStroke(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = if (isDark) {
+                        listOf(
+                            Color.White.copy(alpha = 0.36f),
+                            Color.White.copy(alpha = 0.10f),
+                            Color.White.copy(alpha = 0.18f)
+                        )
+                    } else {
+                        listOf(
+                            Color.White.copy(alpha = 0.95f),
+                            Color.White.copy(alpha = 0.35f),
+                            Color.Black.copy(alpha = 0.10f)
+                        )
+                    }
+                )
             )
-        )
-    } else {
-        BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        } else {
+            BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
+        }
+    }
+
+    val glassBrush = remember(glassEnabled, isDark, solidColor) {
+        if (glassEnabled) {
+            if (isDark) {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.14f),
+                        Color(0xFF1F1F26).copy(alpha = 0.62f),
+                        Color(0xFF141418).copy(alpha = 0.72f)
+                    )
+                )
+            } else {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.78f),
+                        Color(0xFFF2F2F7).copy(alpha = 0.64f)
+                    )
+                )
+            }
+        } else {
+            Brush.verticalGradient(listOf(solidColor, solidColor))
+        }
     }
 
     Surface(
         modifier = modifier,
         shape = shape,
-        color = containerColor,
+        color = Color.Transparent,
         border = border,
-        tonalElevation = if (glassEnabled) 4.dp else 0.dp,
-        shadowElevation = if (glassEnabled) 8.dp else 1.dp,
-        content = content
-    )
+        shadowElevation = if (glassEnabled) 12.dp else 2.dp
+    ) {
+        Box(modifier = Modifier.background(glassBrush)) {
+            content()
+        }
+    }
 }
 
 @Composable
@@ -116,7 +149,6 @@ fun NothingBrandHeader(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Nothing signature red dot accent
                 Box(
                     modifier = Modifier
                         .size(7.dp)
@@ -150,7 +182,7 @@ fun NothingBrandHeader(
         GlassSurface(
             glassEnabled = glassEnabled,
             shape = CircleShape,
-            modifier = Modifier.size(40.dp)
+            modifier = Modifier.size(42.dp)
         ) {
             IconButton(onClick = onAppearanceClick) {
                 Icon(
@@ -210,7 +242,7 @@ fun AppearanceSettingsSheet(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Apple-style translucent frosted bars & cards",
+                        text = "Translucent frosted glass cards, mini player & tab bar",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -265,31 +297,37 @@ fun TrackArtwork(
     artworkUrl: String?,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    shape: Shape = MaterialTheme.shapes.medium
+    shape: Shape = MaterialTheme.shapes.medium,
+    decodeSizePx: Int = 360
 ) {
-    val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val placeholderColor = MaterialTheme.colorScheme.surfaceContainerHigh
+
+    val request = remember(artworkUrl, decodeSizePx) {
+        if (artworkUrl.isNullOrBlank()) null
+        else ImageRequest.Builder(context)
+            .data(artworkUrl)
+            .size(decodeSizePx)
+            .crossfade(160)
+            .build()
+    }
+
     Box(
         modifier = modifier
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        colors.surfaceContainerHigh,
-                        colors.primary.copy(alpha = 0.25f)
-                    )
-                )
-            ),
+            .background(placeholderColor),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = Icons.Filled.MusicNote,
-            contentDescription = null,
-            tint = colors.onSurfaceVariant.copy(alpha = 0.6f),
-            modifier = Modifier.size(32.dp)
-        )
-        if (!artworkUrl.isNullOrBlank()) {
+        if (request == null) {
+            Icon(
+                imageVector = Icons.Filled.MusicNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.size(28.dp)
+            )
+        } else {
             AsyncImage(
-                model = artworkUrl,
+                model = request,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -339,9 +377,12 @@ fun SectionHeader(
             }
         }
         if (onSeeAllClick != null && actionLabel != "See All") {
-            TextButton(onClick = onSeeAllClick) {
-                Text(actionLabel, style = MaterialTheme.typography.labelLarge)
-            }
+            Text(
+                text = actionLabel,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clickable { onSeeAllClick() }
+            )
         }
     }
 }
@@ -355,7 +396,11 @@ fun HorizontalTrackList(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(horizontal = 16.dp)
     ) {
-        itemsIndexed(tracks, key = { index, track -> "${track.id}_$index" }) { index, track ->
+        itemsIndexed(
+            items = tracks,
+            key = { index, track -> "${track.id}_$index" },
+            contentType = { _, _ -> "track_card" }
+        ) { index, track ->
             TrackCard(
                 track = track,
                 onClick = { playerViewModel.playTrack(track, tracks, index) }
@@ -369,40 +414,37 @@ fun TrackCard(
     track: Track,
     onClick: () -> Unit
 ) {
-    Card(
+    Column(
         modifier = Modifier
-            .width(156.dp)
-            .clickable { onClick() },
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        shape = MaterialTheme.shapes.medium
+            .width(152.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onClick() }
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            TrackArtwork(
-                artworkUrl = track.artworkUrl,
-                contentDescription = track.title,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f),
-                shape = RoundedCornerShape(12.dp)
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Text(
-                text = track.artist,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
+        TrackArtwork(
+            artworkUrl = track.artworkUrl,
+            contentDescription = track.title,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f),
+            shape = RoundedCornerShape(12.dp),
+            decodeSizePx = 320
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = track.title,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            text = track.artist,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -429,40 +471,37 @@ fun PlaylistCard(
     playlist: PlaylistEntity,
     onClick: () -> Unit
 ) {
-    Card(
+    Column(
         modifier = Modifier
-            .width(156.dp)
-            .clickable { onClick() },
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        shape = MaterialTheme.shapes.medium
+            .width(152.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onClick() }
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            TrackArtwork(
-                artworkUrl = playlist.artworkUrl,
-                contentDescription = playlist.name,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f),
-                shape = RoundedCornerShape(12.dp)
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = playlist.name,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Text(
-                text = "${playlist.trackCount} songs",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
+        TrackArtwork(
+            artworkUrl = playlist.artworkUrl,
+            contentDescription = playlist.name,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f),
+            shape = RoundedCornerShape(12.dp),
+            decodeSizePx = 320
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = playlist.name,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            text = "${playlist.trackCount} songs",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -589,59 +628,46 @@ fun AlbumCard(
     )
     val accent = paletteColors[(album.id.hashCode() and 0x7FFFFFFF) % paletteColors.size]
 
-    Card(
+    Column(
         modifier = Modifier
-            .width(172.dp)
-            .clickable { onClick() },
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        shape = RoundedCornerShape(14.dp)
+            .width(168.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onClick() }
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(accent, accent.copy(alpha = 0.5f))
-                        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(accent, accent.copy(alpha = 0.5f))
                     )
-                    .padding(16.dp)
-            ) {
-                if (album.artworkUrl.isNotBlank() && !album.artworkUrl.startsWith("mipmap://")) {
-                    AsyncImage(
-                        model = album.artworkUrl,
-                        contentDescription = album.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Text(
-                        text = album.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        modifier = Modifier.align(Alignment.BottomStart)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
+                )
+                .padding(16.dp)
+        ) {
             Text(
                 text = album.title,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = album.subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.BottomStart)
             )
         }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = album.title,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = album.subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

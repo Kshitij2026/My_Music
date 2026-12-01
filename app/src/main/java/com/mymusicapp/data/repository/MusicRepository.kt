@@ -254,12 +254,48 @@ class MusicRepositoryImpl(
 
     override suspend fun getSpotifyTopCharts(limit: Int): Result<List<Track>> = withContext(Dispatchers.IO) {
         try {
-            val global = SpotifyEmbedHelper.fetchPlaylist(SpotifyEmbedHelper.PLAYLIST_GLOBAL_TOP_50)
-            if (global.isNotEmpty()) {
-                return@withContext Result.success(global.take(limit))
+            val raw = SpotifyEmbedHelper.fetchPlaylist(SpotifyEmbedHelper.PLAYLIST_GLOBAL_TOP_50)
+                .ifEmpty { SpotifyEmbedHelper.fetchPlaylist(SpotifyEmbedHelper.PLAYLIST_TODAYS_TOP_HITS) }
+                .take(limit)
+
+            // Enrich visible top tracks with real album art & pre-cache stream URLs concurrently
+            val enriched = coroutineScope {
+                raw.mapIndexed { idx, track ->
+                    if (idx < 10) {
+                        async {
+                            val match = runCatching {
+                                val candidates = JioSaavnHelper.searchSongs(
+                                    "${cleanTrackTitle(track.title)} ${track.artist.substringBefore(",")}",
+                                    3
+                                )
+                                findBestTrackMatch(track.title, track.artist, candidates)
+                            }.getOrNull()
+
+                            if (match != null) {
+                                if (!match.streamUrl.isNullOrBlank()) {
+                                    streamCache[track.id] = CachedStream(
+                                        ResolvedStream(
+                                            url = match.streamUrl,
+                                            isPreviewOnly = false,
+                                            qualityLabel = match.streamQualityLabel ?: "320kbps AAC"
+                                        ),
+                                        System.currentTimeMillis()
+                                    )
+                                }
+                                track.copy(
+                                    artworkUrl = match.artworkUrl.ifBlank { track.artworkUrl },
+                                    album = match.album.ifBlank { track.album }
+                                )
+                            } else {
+                                track
+                            }
+                        }
+                    } else {
+                        async { track }
+                    }
+                }.map { it.await() }
             }
-            val hits = SpotifyEmbedHelper.fetchPlaylist(SpotifyEmbedHelper.PLAYLIST_TODAYS_TOP_HITS)
-            Result.success(hits.take(limit))
+            Result.success(enriched)
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -467,22 +503,18 @@ class MusicRepositoryImpl(
         return resolveFullAudioForMetadataTrack(track)
     }
 
-    private suspend fun resolveFullAudioForMetadataTrack(track: Track): Result<ResolvedStream> = coroutineScope {
+    private suspend fun resolveFullAudioForMetadataTrack(track: Track): Result<ResolvedStream> {
         val cleanTitle = cleanTrackTitle(track.title)
         val cleanArtist = track.artist.substringBefore(",").substringBefore("&").trim()
         val searchQuery = "$cleanTitle $cleanArtist".trim()
 
-        // Race JioSaavn and YouTube Music search in parallel so there is zero sequential stall
-        val saavnDeferred = async { JioSaavnHelper.searchSongs(searchQuery, 6) }
-        val ytDeferred = async { YouTubeExtractorHelper.searchYouTubeMusic(searchQuery, 5) }
-
-        val saavnCandidates = saavnDeferred.await()
+        // 1. Official JioSaavn API first (~250-500ms, returns directly without blocking on YouTube)
+        val saavnCandidates = JioSaavnHelper.searchSongs(searchQuery, 6)
         val bestSaavn = findBestTrackMatch(track.title, track.artist, saavnCandidates)
             ?: saavnCandidates.firstOrNull { !it.streamUrl.isNullOrBlank() }
         val saavnUrl = bestSaavn?.streamUrl
         if (!saavnUrl.isNullOrBlank()) {
-            ytDeferred.cancel()
-            return@coroutineScope Result.success(
+            return Result.success(
                 ResolvedStream(
                     url = saavnUrl,
                     isPreviewOnly = false,
@@ -491,7 +523,8 @@ class MusicRepositoryImpl(
             )
         }
 
-        val ytCandidates = ytDeferred.await()
+        // 2. YouTube Music on-device search + NewPipeExtractor stream extraction
+        val ytCandidates = YouTubeExtractorHelper.searchYouTubeMusic(searchQuery, 5)
         val orderedYt = buildList {
             findBestTrackMatch(track.title, track.artist, ytCandidates)?.let { add(it) }
             addAll(ytCandidates)
@@ -501,39 +534,39 @@ class MusicRepositoryImpl(
             val videoId = candidate.id.removePrefix("youtube_")
             val directUrl = YouTubeExtractorHelper.extractYouTubeAudioUrl(videoId)
             if (!directUrl.isNullOrBlank()) {
-                return@coroutineScope Result.success(
+                return Result.success(
                     ResolvedStream(directUrl, isPreviewOnly = false, qualityLabel = "YouTube Audio")
                 )
             }
         }
 
-        // SoundCloud via NewPipeExtractor
+        // 3. SoundCloud via NewPipeExtractor
         val scCandidates = YouTubeExtractorHelper.searchSoundCloud(searchQuery, 4)
         for (candidate in scCandidates.take(2)) {
             val scUrl = candidate.downloadUrl ?: continue
             val directUrl = YouTubeExtractorHelper.extractSoundCloudAudioUrl(scUrl)
             if (!directUrl.isNullOrBlank()) {
-                return@coroutineScope Result.success(
+                return Result.success(
                     ResolvedStream(directUrl, isPreviewOnly = false, qualityLabel = "SoundCloud")
                 )
             }
         }
 
-        // Piped fallback
+        // 4. Piped fallback
         val pipedMatches = searchPiped(searchQuery)
         for (candidate in pipedMatches.take(2)) {
             val videoId = candidate.id.removePrefix("piped_")
             val stream = resolvePipedStream(videoId)
             if (stream is Result.Success) {
-                return@coroutineScope Result.success(
+                return Result.success(
                     ResolvedStream(stream.value, isPreviewOnly = false, qualityLabel = "YouTube • Piped")
                 )
             }
         }
 
-        // Last resort: 30s preview URL (marked explicitly as preview)
+        // 5. Last resort: 30s preview URL (marked explicitly as preview)
         val preview = track.streamUrl ?: track.downloadUrl
-        if (!preview.isNullOrBlank()) {
+        return if (!preview.isNullOrBlank()) {
             Result.success(ResolvedStream(preview, isPreviewOnly = true, qualityLabel = "30s Preview"))
         } else {
             Result.failure(Exception("Could not find a playable stream for ${track.title}"))

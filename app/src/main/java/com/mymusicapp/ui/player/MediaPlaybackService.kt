@@ -1,10 +1,21 @@
 package com.mymusicapp.ui.player
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Binder
+import android.os.Build
 import android.os.IBinder
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -12,16 +23,25 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.MediaStyleNotificationHelper
+import coil3.ImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.toBitmap
 import com.mymusicapp.MyMusicApplication
+import com.mymusicapp.R
+import com.mymusicapp.data.Constants
+import com.mymusicapp.data.api.ApiModule
 import com.mymusicapp.data.model.Track
 import com.mymusicapp.data.repository.Result
+import com.mymusicapp.ui.main.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,13 +57,18 @@ class MediaPlaybackService : MediaSessionService() {
 
     private var exoPlayer: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
+    private var notificationManager: NotificationManager? = null
     private var resolveJob: Job? = null
+    private var artworkJob: Job? = null
 
     private var currentTrack: Track? = null
+    private var currentArtworkBitmap: Bitmap? = null
+    private var currentArtworkUrl: String? = null
     private var trackQueue: MutableList<Track> = mutableListOf()
     private var currentQueueIndex = 0
     private var shuffleMode = false
     private var repeatMode = Player.REPEAT_MODE_OFF
+    private var isForegroundStarted = false
 
     private var playbackStateListener: ((PlaybackState) -> Unit)? = null
     private var currentTrackListener: ((Track?) -> Unit)? = null
@@ -65,6 +90,8 @@ class MediaPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        createNotificationChannel()
         initializePlayer()
     }
 
@@ -75,23 +102,21 @@ class MediaPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+        // Share OkHttp connection pool + HTTP/2 for instant ExoPlayer buffering
+        val okHttpDataSourceFactory = OkHttpDataSource.Factory(ApiModule.sharedOkHttpClient)
             .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(8000)
-            .setReadTimeoutMs(10000)
 
-        // Tuned LoadControl for fast seamless playback start (~350ms instead of 2500ms default)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(2500, 20000, 350, 800)
+            .setBufferDurationsMs(2000, 15000, 250, 600)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
         val player = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(httpDataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(okHttpDataSourceFactory))
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
         player.addListener(object : Player.Listener {
@@ -125,9 +150,39 @@ class MediaPlaybackService : MediaSessionService() {
             }
         })
 
+        val sessionActivityIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val session = MediaSession.Builder(this, player)
+            .setSessionActivity(sessionActivityIntent)
+            .build()
+
         exoPlayer = player
-        mediaSession = MediaSession.Builder(this, player).build()
-        setMediaNotificationProvider(DefaultMediaNotificationProvider(this))
+        mediaSession = session
+        addSession(session)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        when (intent?.action) {
+            Constants.ACTION_PLAY -> exoPlayer?.play()
+            Constants.ACTION_PAUSE -> exoPlayer?.pause()
+            Constants.ACTION_TOGGLE_PLAYBACK -> playPause()
+            Constants.ACTION_NEXT -> playNext()
+            Constants.ACTION_PREVIOUS -> playPrevious()
+            Constants.ACTION_STOP -> {
+                exoPlayer?.stop()
+                stopForegroundCompat(removeNotification = true)
+                stopSelf()
+            }
+        }
+        return START_STICKY
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -139,6 +194,14 @@ class MediaPlaybackService : MediaSessionService() {
             super.onBind(intent)
         } else {
             binder
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = exoPlayer
+        if (player == null || !player.playWhenReady || player.playbackState == Player.STATE_ENDED) {
+            stopForegroundCompat(removeNotification = true)
+            stopSelf()
         }
     }
 
@@ -157,6 +220,8 @@ class MediaPlaybackService : MediaSessionService() {
         }
 
         currentTrack = track
+        promoteToForeground()
+        loadNotificationArtwork(track.artworkUrl)
         notifyTrackChanged(track)
         notifyQueueChanged()
         notifyPlaybackState(PlaybackState.BUFFERING)
@@ -226,6 +291,7 @@ class MediaPlaybackService : MediaSessionService() {
             if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) {
                 player.pause()
             } else {
+                promoteToForeground()
                 if (player.playbackState == Player.STATE_ENDED) {
                     player.seekTo(0)
                 }
@@ -359,14 +425,158 @@ class MediaPlaybackService : MediaSessionService() {
 
     private fun notifyPlaybackState(state: PlaybackState) {
         playbackStateListener?.invoke(state)
+        if (currentTrack != null) {
+            updateNotification()
+        }
     }
 
     private fun notifyTrackChanged(track: Track?) {
         currentTrackListener?.invoke(track)
+        if (track != null) {
+            updateNotification()
+        }
     }
 
     private fun notifyQueueChanged() {
         queueListener?.invoke(trackQueue.toList(), currentQueueIndex)
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                Constants.NOTIFICATION_CHANNEL_ID,
+                Constants.NOTIFICATION_CHANNEL_NAME,
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Nothing Music playback controls"
+                setSound(null, null)
+                setShowBadge(false)
+            }
+            notificationManager?.createNotificationChannel(channel)
+        }
+    }
+
+    private fun promoteToForeground() {
+        val serviceIntent = Intent(this, MediaPlaybackService::class.java)
+        ContextCompat.startForegroundService(this, serviceIntent)
+        val notification = buildNotification()
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(this, Constants.NOTIFICATION_ID, notification, fgsType)
+        isForegroundStarted = true
+    }
+
+    private fun stopForegroundCompat(removeNotification: Boolean) {
+        if (!isForegroundStarted) return
+        ServiceCompat.stopForeground(
+            this,
+            if (removeNotification) ServiceCompat.STOP_FOREGROUND_REMOVE else ServiceCompat.STOP_FOREGROUND_DETACH
+        )
+        isForegroundStarted = false
+    }
+
+    private fun updateNotification() {
+        if (!isForegroundStarted && exoPlayer?.playWhenReady == true) {
+            promoteToForeground()
+            return
+        }
+        if (isForegroundStarted) {
+            notificationManager?.notify(Constants.NOTIFICATION_ID, buildNotification())
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun buildNotification(): Notification {
+        val track = currentTrack
+        val state = getPlaybackState()
+        val isPlayingOrBuffering = state == PlaybackState.PLAYING || state == PlaybackState.BUFFERING
+
+        val contentIntent = PendingIntent.getActivity(
+            this,
+            10,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val playPauseAction = if (isPlayingOrBuffering) {
+            createAction(R.drawable.ic_pause, "Pause", Constants.ACTION_PAUSE)
+        } else {
+            createAction(R.drawable.ic_play, "Play", Constants.ACTION_PLAY)
+        }
+
+        val builder = NotificationCompat.Builder(this, Constants.NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_music_note)
+            .setContentTitle(track?.title ?: getString(R.string.app_name))
+            .setContentText(track?.artist ?: "Nothing Music")
+            .setSubText(track?.album?.takeIf { it.isNotBlank() })
+            .setLargeIcon(currentArtworkBitmap)
+            .setContentIntent(contentIntent)
+            .setOngoing(isPlayingOrBuffering)
+            .setShowWhen(false)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(createAction(R.drawable.ic_skip_previous, "Previous", Constants.ACTION_PREVIOUS))
+            .addAction(playPauseAction)
+            .addAction(createAction(R.drawable.ic_skip_next, "Next", Constants.ACTION_NEXT))
+
+        mediaSession?.let { session ->
+            builder.setStyle(
+                MediaStyleNotificationHelper.MediaStyle(session)
+                    .setShowActionsInCompactView(0, 1, 2)
+            )
+        }
+
+        return builder.build()
+    }
+
+    private fun createAction(iconRes: Int, title: String, action: String): NotificationCompat.Action {
+        val intent = Intent(this, MediaPlaybackService::class.java).apply {
+            this.action = action
+        }
+        val pendingIntent = PendingIntent.getService(
+            this,
+            action.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Action(iconRes, title, pendingIntent)
+    }
+
+    private fun loadNotificationArtwork(url: String?) {
+        if (url.isNullOrBlank()) {
+            currentArtworkUrl = null
+            currentArtworkBitmap = null
+            return
+        }
+        if (url == currentArtworkUrl && currentArtworkBitmap != null) return
+
+        currentArtworkUrl = url
+        artworkJob?.cancel()
+        artworkJob = serviceScope.launch(Dispatchers.IO) {
+            val bitmap = try {
+                val request = ImageRequest.Builder(this@MediaPlaybackService)
+                    .data(url)
+                    .size(256, 256)
+                    .allowHardware(false)
+                    .build()
+                val result = ImageLoader(this@MediaPlaybackService).execute(request)
+                if (result is SuccessResult) result.image.toBitmap() else null
+            } catch (_: Exception) {
+                null
+            }
+            if (bitmap != null && currentArtworkUrl == url) {
+                currentArtworkBitmap = bitmap
+                withContext(Dispatchers.Main.immediate) {
+                    updateNotification()
+                }
+            }
+        }
     }
 
     private fun createMediaItem(track: Track, streamUri: String): MediaItem {
@@ -387,6 +597,7 @@ class MediaPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         resolveJob?.cancel()
+        artworkJob?.cancel()
         serviceScope.cancel()
         mediaSession?.release()
         mediaSession = null
