@@ -26,6 +26,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
     }
 
     kotlinOptions {
@@ -61,6 +62,7 @@ android {
 }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.2")
     // Material Components for XML themes
     implementation("com.google.android.material:material:1.12.0")
     val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
@@ -86,6 +88,9 @@ dependencies {
     implementation("com.squareup.retrofit2:converter-gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
+
+    // On-device YouTube / YouTube Music extraction
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.24.6")
 
     // Image loading - Coil 3
     implementation("io.coil-kt.coil3:coil-compose:3.0.4")

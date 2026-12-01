@@ -23,16 +23,21 @@ data class Track(
     val lyrics: String? = null,
     val isExplicit: Boolean = false,
     val isDownloaded: Boolean = false,
-    val localFilePath: String? = null
+    val localFilePath: String? = null,
+    val isPreviewOnly: Boolean = false,
+    val streamQualityLabel: String? = null
 )
 
 @Serializable
 enum class TrackSource {
+    YOUTUBE,
+    SPOTIFY,
+    JIOSAAVN,
     ITUNES,
     DEEZER,
+    SOUNDCLOUD,
     PIPED,
     INVIDIOUS,
-    JIOSAAVN,
     LOCAL,
     UNKNOWN
 }

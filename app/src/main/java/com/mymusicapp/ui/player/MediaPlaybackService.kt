@@ -12,7 +12,9 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -72,7 +74,12 @@ class MediaPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+            .setAllowCrossProtocolRedirects(true)
+
         val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(httpDataSourceFactory))
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -150,17 +157,23 @@ class MediaPlaybackService : MediaSessionService() {
             val repository = (application as MyMusicApplication).getRepository()
             val resolvedResult = withContext(Dispatchers.IO) {
                 repository.recordTrackPlayed(track)
-                repository.resolveStreamUrl(track)
+                repository.resolveStream(track)
             }
 
             when (resolvedResult) {
                 is Result.Success -> {
-                    val resolvedTrack = track.copy(streamUrl = resolvedResult.value)
+                    val resolved = resolvedResult.value
+                    val resolvedTrack = track.copy(
+                        streamUrl = resolved.url,
+                        isPreviewOnly = resolved.isPreviewOnly,
+                        streamQualityLabel = resolved.qualityLabel
+                    )
                     currentTrack = resolvedTrack
                     if (currentQueueIndex in trackQueue.indices) {
                         trackQueue[currentQueueIndex] = resolvedTrack
                     }
-                    val mediaItem = createMediaItem(resolvedTrack, resolvedResult.value)
+                    notifyTrackChanged(resolvedTrack)
+                    val mediaItem = createMediaItem(resolvedTrack, resolved.url)
                     exoPlayer?.let { player ->
                         player.setMediaItem(mediaItem)
                         player.prepare()

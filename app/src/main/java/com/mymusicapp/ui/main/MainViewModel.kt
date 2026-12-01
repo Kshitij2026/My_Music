@@ -3,10 +3,13 @@ package com.mymusicapp.ui.main
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.mymusicapp.data.api.SpotifyEmbedHelper
 import com.mymusicapp.data.model.PlaylistEntity
 import com.mymusicapp.data.model.Track
+import com.mymusicapp.data.model.TrackSource
 import com.mymusicapp.data.repository.MusicRepository
 import com.mymusicapp.data.repository.Result
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -23,14 +26,17 @@ class MainViewModel(
     private val _searchResults = MutableStateFlow<List<Track>>(emptyList())
     val searchResults: StateFlow<List<Track>> = _searchResults
 
+    private val _selectedSourceFilter = MutableStateFlow<TrackSource?>(null)
+    val selectedSourceFilter: StateFlow<TrackSource?> = _selectedSourceFilter
+
     private val _isSearching = MutableStateFlow(false)
     val isSearching: StateFlow<Boolean> = _isSearching
 
     private val _searchError = MutableStateFlow<String?>(null)
     val searchError: StateFlow<String?> = _searchError
 
-    private val _recentSearches = MutableStateFlow<List<String>>(
-        listOf("Taylor Swift", "The Weeknd", "Arijit Singh", "Billie Eilish")
+    private val _recentSearches = MutableStateFlow(
+        listOf("Blinding Lights", "The Weeknd", "Arijit Singh", "Dua Lipa")
     )
     val recentSearches: StateFlow<List<String>> = _recentSearches
 
@@ -39,6 +45,12 @@ class MainViewModel(
 
     private val _listenNowTracks = MutableStateFlow<List<Track>>(emptyList())
     val listenNowTracks: StateFlow<List<Track>> = _listenNowTracks
+
+    private val _spotifyTopCharts = MutableStateFlow<List<Track>>(emptyList())
+    val spotifyTopCharts: StateFlow<List<Track>> = _spotifyTopCharts
+
+    private val _youtubeTrending = MutableStateFlow<List<Track>>(emptyList())
+    val youtubeTrending: StateFlow<List<Track>> = _youtubeTrending
 
     private val _newReleases = MutableStateFlow<List<Track>>(emptyList())
     val newReleases: StateFlow<List<Track>> = _newReleases
@@ -81,12 +93,25 @@ class MainViewModel(
     private fun loadTrendingTracks() {
         _isLoadingHome.value = true
         viewModelScope.launch {
-            val trendingResult = repository.getTrendingTracks(25)
-            val newReleasesResult = repository.searchTracks("new music hits", 15)
+            val trendingDeferred = async { repository.getTrendingTracks(20) }
+            val spotifyDeferred = async { repository.getSpotifyTopCharts(20) }
+            val youtubeDeferred = async { repository.getYouTubeTrending(15) }
+            val newReleasesDeferred = async { repository.searchTracks("new hits 2025", 15) }
+
+            val trendingResult = trendingDeferred.await()
+            val spotifyResult = spotifyDeferred.await()
+            val youtubeResult = youtubeDeferred.await()
+            val newReleasesResult = newReleasesDeferred.await()
             _isLoadingHome.value = false
 
             if (trendingResult is Result.Success) {
                 _listenNowTracks.value = trendingResult.value
+            }
+            if (spotifyResult is Result.Success) {
+                _spotifyTopCharts.value = spotifyResult.value
+            }
+            if (youtubeResult is Result.Success) {
+                _youtubeTrending.value = youtubeResult.value
             }
             if (newReleasesResult is Result.Success) {
                 _newReleases.value = newReleasesResult.value
@@ -126,11 +151,14 @@ class MainViewModel(
         }
 
         _searchQuery.value = query
+        _selectedSourceFilter.value = null
         _isSearching.value = true
         _searchError.value = null
-        _recentSearches.value = (listOf(trimmed) + _recentSearches.value.filterNot {
-            it.equals(trimmed, ignoreCase = true)
-        }).take(10)
+        if (!SpotifyEmbedHelper.isSpotifyUrl(trimmed)) {
+            _recentSearches.value = (listOf(trimmed) + _recentSearches.value.filterNot {
+                it.equals(trimmed, ignoreCase = true)
+            }).take(10)
+        }
 
         viewModelScope.launch {
             val result = repository.searchTracks(trimmed)
@@ -147,11 +175,16 @@ class MainViewModel(
         }
     }
 
+    fun setSourceFilter(source: TrackSource?) {
+        _selectedSourceFilter.value = source
+    }
+
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
         if (query.isBlank()) {
             _searchResults.value = emptyList()
             _searchError.value = null
+            _selectedSourceFilter.value = null
         }
     }
 
@@ -167,6 +200,7 @@ class MainViewModel(
         _searchQuery.value = ""
         _searchResults.value = emptyList()
         _searchError.value = null
+        _selectedSourceFilter.value = null
     }
 
     fun createPlaylist(name: String, description: String = "") {
@@ -204,14 +238,14 @@ class MainViewModel(
 
     private fun getDefaultCategories(): List<BrowseCategory> {
         return listOf(
+            BrowseCategory("spotify_top", "Spotify Top 50", "Global chart hits", "", "https://open.spotify.com/playlist/${SpotifyEmbedHelper.PLAYLIST_GLOBAL_TOP_50}"),
+            BrowseCategory("spotify_viral", "Spotify Viral 50", "Trending worldwide", "", "https://open.spotify.com/playlist/${SpotifyEmbedHelper.PLAYLIST_VIRAL_50}"),
             BrowseCategory("pop", "Pop", "Top hits and new releases", "", "pop hits"),
-            BrowseCategory("rock", "Rock", "Classic and modern rock", "", "rock anthems"),
             BrowseCategory("hiphop", "Hip-Hop", "Rap and hip-hop essentials", "", "hip hop"),
-            BrowseCategory("electronic", "Electronic", "EDM, house, and chill", "", "electronic dance"),
-            BrowseCategory("indie", "Indie", "Independent artists", "", "indie music"),
-            BrowseCategory("rnb", "R&B & Soul", "Soul and R&B classics", "", "r&b soul"),
             BrowseCategory("bollywood", "Bollywood", "Hindi hits and melodies", "", "arijit singh hindi"),
-            BrowseCategory("latin", "Latin", "Latin music worldwide", "", "latin hits")
+            BrowseCategory("electronic", "Electronic", "EDM, house, and chill", "", "electronic dance"),
+            BrowseCategory("rock", "Rock", "Classic and modern rock", "", "rock anthems"),
+            BrowseCategory("rnb", "R&B & Soul", "Soul and R&B classics", "", "r&b soul")
         )
     }
 }

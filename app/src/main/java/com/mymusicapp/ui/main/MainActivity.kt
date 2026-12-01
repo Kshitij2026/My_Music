@@ -135,8 +135,14 @@ fun AppRoot(
 
     val currentTrack by playerViewModel.currentTrack.collectAsStateWithLifecycle()
     val playbackState by playerViewModel.playbackState.collectAsStateWithLifecycle()
+    val currentPosition by playerViewModel.currentPosition.collectAsStateWithLifecycle()
+    val totalDuration by playerViewModel.totalDuration.collectAsStateWithLifecycle()
     val errorMessage by playerViewModel.errorMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val miniProgress = if (totalDuration > 0) {
+        (currentPosition.toFloat() / totalDuration.toFloat()).coerceIn(0f, 1f)
+    } else 0f
 
     LaunchedEffect(errorMessage) {
         val message = errorMessage ?: return@LaunchedEffect
@@ -165,6 +171,7 @@ fun AppRoot(
                             track = track,
                             isPlaying = playbackState == MediaPlaybackService.PlaybackState.PLAYING,
                             isBuffering = playbackState == MediaPlaybackService.PlaybackState.BUFFERING,
+                            progress = miniProgress,
                             onPlayPauseClick = { playerViewModel.playPause() },
                             onNextClick = { playerViewModel.playNext() },
                             onExpandClick = { navController.navigate("player") }

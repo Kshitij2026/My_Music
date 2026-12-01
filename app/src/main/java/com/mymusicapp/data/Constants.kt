@@ -6,20 +6,20 @@ object Constants {
 
     // Piped instances (public instances with fallback)
     val PIPED_INSTANCES = listOf(
+        "https://api.piped.private.coffee/",
         "https://pipedapi.kavin.rocks/",
+        "https://pipedapi.adminforge.de/",
         "https://piped-api.garudalinux.org/",
-        "https://piped.mha.fi/",
-        "https://piped.projectsegfau.lt/",
-        "https://piped.rishimo.rocks/"
+        "https://piped.mha.fi/"
     )
 
     // Invidious instances (public instances with fallback)
     val INVIDIOUS_INSTANCES = listOf(
         "https://yewtu.be/",
-        "https://invidious.snopyta.org/",
+        "https://inv.nadeko.net/",
+        "https://invidious.nerdvpn.de/",
         "https://invidious.fdn.fr/",
-        "https://invidious.projectsegfau.lt/",
-        "https://invidious.nerdvpn.de/"
+        "https://invidious.projectsegfau.lt/"
     )
 
     const val LRCLIB_BASE_URL = "https://lrclib.net/"

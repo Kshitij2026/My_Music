@@ -1,16 +1,24 @@
 package com.mymusicapp.ui.main
 
 import android.graphics.Bitmap
+import android.os.Build
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +35,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
@@ -54,9 +62,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -68,6 +76,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -75,6 +85,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -84,6 +95,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.palette.graphics.Palette
 import coil3.ImageLoader
+import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
@@ -95,6 +107,7 @@ import com.mymusicapp.ui.player.MediaPlaybackService
 import com.mymusicapp.ui.player.PlayerViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,6 +135,7 @@ fun PlayerScreen(
     var dominantColors by remember { mutableStateOf<DominantColors?>(null) }
     var showLyrics by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
+    var ambientModeEnabled by remember { mutableStateOf(true) }
     val context = LocalContext.current
 
     LaunchedEffect(currentTrack?.artworkUrl) {
@@ -139,8 +153,7 @@ fun PlayerScreen(
                     .build()
                 val result = ImageLoader(context).execute(request)
                 if (result is SuccessResult) {
-                    val bitmap = result.image.toBitmap()
-                    extractDominantColors(bitmap)
+                    extractDominantColors(result.image.toBitmap())
                 } else {
                     null
                 }
@@ -150,29 +163,118 @@ fun PlayerScreen(
         }
     }
 
-    val topGradientColor = dominantColors?.darkVibrant ?: Color(0xFF2B1018)
-    val midGradientColor = dominantColors?.darkMuted ?: Color(0xFF141418)
-    val bottomGradientColor = Color(0xFF08080A)
+    val animatedVibrant by animateColorAsState(
+        targetValue = dominantColors?.vibrant ?: Color(0xFFFA243C),
+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        label = "ambientVibrant"
+    )
+    val animatedDarkVibrant by animateColorAsState(
+        targetValue = dominantColors?.darkVibrant ?: Color(0xFF2B1018),
+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        label = "ambientDarkVibrant"
+    )
+    val animatedMuted by animateColorAsState(
+        targetValue = dominantColors?.darkMuted ?: Color(0xFF141418),
+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        label = "ambientMuted"
+    )
+
+    val ambientTransition = rememberInfiniteTransition(label = "ambientPulse")
+    val ambientPulse by ambientTransition.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.14f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 4800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ambientScale"
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(topGradientColor, midGradientColor, bottomGradientColor)
-                )
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .background(Color(0xFF070709))
     ) {
+        // YouTube-style Ambient Mode backdrop
+        if (ambientModeEnabled) {
+            val artUrl = currentTrack?.artworkUrl
+            if (!artUrl.isNullOrBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Crossfade(targetState = artUrl, animationSpec = tween(700), label = "ambientBg") { url ->
+                    AsyncImage(
+                        model = url,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = if (isPlaying) 1.55f * ambientPulse else 1.45f
+                                scaleY = if (isPlaying) 1.55f * ambientPulse else 1.45f
+                            }
+                            .blur(90.dp)
+                            .alpha(0.62f)
+                    )
+                }
+            }
+
+            // Multi-stop dynamic radial glow layer (works on all Android versions)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val pulseScale = if (isPlaying) ambientPulse else 1f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            animatedVibrant.copy(alpha = 0.48f),
+                            animatedDarkVibrant.copy(alpha = 0.24f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.5f, size.height * 0.32f),
+                        radius = size.width * 0.85f * pulseScale
+                    ),
+                    radius = size.width * 0.9f * pulseScale,
+                    center = Offset(size.width * 0.5f, size.height * 0.32f)
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            animatedMuted.copy(alpha = 0.45f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.2f, size.height * 0.78f),
+                        radius = size.width * 0.7f
+                    ),
+                    radius = size.width * 0.7f,
+                    center = Offset(size.width * 0.2f, size.height * 0.78f)
+                )
+            }
+        }
+
+        // Apple Music obsidian contrast scrim
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = if (ambientModeEnabled) 0.35f else 0.75f),
+                            Color.Black.copy(alpha = if (ambientModeEnabled) 0.45f else 0.85f),
+                            Color.Black.copy(alpha = 0.86f),
+                            Color(0xFF060608)
+                        )
+                    )
+                )
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             PlayerTopBar(
                 isFavorite = isFavorite,
+                ambientModeEnabled = ambientModeEnabled,
+                onToggleAmbient = { ambientModeEnabled = !ambientModeEnabled },
                 onCloseClick = onCloseClick,
                 onFavoriteClick = { currentTrack?.let { playerViewModel.toggleFavorite(it) } },
                 onDownloadClick = { currentTrack?.let { playerViewModel.downloadTrack(it) } }
@@ -182,7 +284,7 @@ fun PlayerScreen(
                 PlayerArtworkSection(
                     track = currentTrack,
                     isPlaying = isPlaying,
-                    dominantColors = dominantColors,
+                    ambientColor = if (ambientModeEnabled) animatedVibrant else Color.Transparent,
                     modifier = Modifier.weight(1f, fill = false)
                 )
             } else {
@@ -216,7 +318,7 @@ fun PlayerScreen(
                 onRepeatClick = { playerViewModel.toggleRepeat() },
                 shuffleMode = shuffleMode,
                 repeatMode = repeatMode,
-                accentColor = dominantColors?.vibrant ?: MaterialTheme.colorScheme.primary
+                accentColor = animatedVibrant
             )
 
             PlayerVolumeControl(
@@ -227,20 +329,20 @@ fun PlayerScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 TextButton(onClick = { showLyrics = !showLyrics }) {
                     Icon(
                         imageVector = Icons.Filled.Lyrics,
                         contentDescription = "Lyrics",
-                        tint = if (showLyrics) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.8f),
+                        tint = if (showLyrics) animatedVibrant else Color.White.copy(alpha = 0.8f),
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = if (showLyrics) "Artwork" else "Lyrics",
-                        color = if (showLyrics) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.8f)
+                        color = if (showLyrics) animatedVibrant else Color.White.copy(alpha = 0.8f)
                     )
                 }
 
@@ -351,6 +453,8 @@ fun PlayerScreen(
 @Composable
 fun PlayerTopBar(
     isFavorite: Boolean,
+    ambientModeEnabled: Boolean,
+    onToggleAmbient: () -> Unit,
     onCloseClick: () -> Unit,
     onFavoriteClick: () -> Unit,
     onDownloadClick: () -> Unit
@@ -367,18 +471,36 @@ fun PlayerTopBar(
                 imageVector = Icons.Filled.KeyboardArrowDown,
                 contentDescription = "Close player",
                 tint = Color.White,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(30.dp)
             )
         }
 
-        Text(
-            text = "Now Playing",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(alpha = 0.85f)
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.35f))
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (ambientModeEnabled) "AMBIENT MODE" else "NOW PLAYING",
+                style = MaterialTheme.typography.labelSmall,
+                letterSpacing = 1.4.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White.copy(alpha = 0.72f)
+            )
+        }
 
         Row {
+            IconButton(onClick = onToggleAmbient) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = "Toggle ambient mode",
+                    tint = if (ambientModeEnabled) Color(0xFFFFD60A) else Color.White.copy(alpha = 0.6f)
+                )
+            }
             IconButton(onClick = onFavoriteClick) {
                 Icon(
                     imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
@@ -401,26 +523,39 @@ fun PlayerTopBar(
 fun PlayerArtworkSection(
     track: Track?,
     isPlaying: Boolean,
-    dominantColors: DominantColors?,
+    ambientColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val artworkScale by animateFloatAsState(
+        targetValue = if (isPlaying) 1.0f else 0.90f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "artworkScale"
+    )
+
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Box(
-            modifier = Modifier.size(280.dp),
+            modifier = Modifier.size(304.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (dominantColors?.vibrant != null) {
+            if (ambientColor != Color.Transparent) {
                 Box(
                     modifier = Modifier
-                        .size(292.dp)
+                        .size(304.dp)
+                        .graphicsLayer {
+                            scaleX = artworkScale * 1.06f
+                            scaleY = artworkScale * 1.06f
+                        }
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    dominantColors.vibrant.copy(alpha = 0.35f),
+                                    ambientColor.copy(alpha = if (isPlaying) 0.50f else 0.25f),
                                     Color.Transparent
                                 )
                             )
@@ -432,21 +567,34 @@ fun PlayerArtworkSection(
                 artworkUrl = track?.artworkUrl,
                 contentDescription = track?.title ?: "Album artwork",
                 modifier = Modifier
-                    .size(268.dp)
-                    .shadow(20.dp, RoundedCornerShape(16.dp)),
-                shape = RoundedCornerShape(16.dp)
+                    .size(278.dp)
+                    .graphicsLayer {
+                        scaleX = artworkScale
+                        scaleY = artworkScale
+                    }
+                    .shadow(
+                        elevation = if (isPlaying) 28.dp else 10.dp,
+                        shape = RoundedCornerShape(20.dp),
+                        ambientColor = ambientColor,
+                        spotColor = ambientColor
+                    )
+                    .border(
+                        BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        RoundedCornerShape(20.dp)
+                    ),
+                shape = RoundedCornerShape(20.dp)
             )
         }
 
         if (isPlaying) {
-            Spacer(modifier = Modifier.height(14.dp))
-            AnimatedEqualizer()
+            Spacer(modifier = Modifier.height(10.dp))
+            AnimatedEqualizer(accentColor = if (ambientColor != Color.Transparent) ambientColor else MaterialTheme.colorScheme.primary)
         }
     }
 }
 
 @Composable
-fun AnimatedEqualizer() {
+fun AnimatedEqualizer(accentColor: Color) {
     val infiniteTransition = rememberInfiniteTransition(label = "eq")
     val barHeights = (0..4).map { index ->
         infiniteTransition.animateFloat(
@@ -454,7 +602,7 @@ fun AnimatedEqualizer() {
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
                 animation = tween(
-                    durationMillis = 450 + index * 90,
+                    durationMillis = 420 + index * 85,
                     easing = LinearEasing
                 ),
                 repeatMode = RepeatMode.Reverse
@@ -464,7 +612,7 @@ fun AnimatedEqualizer() {
     }
 
     Row(
-        modifier = Modifier.height(20.dp),
+        modifier = Modifier.height(18.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.Bottom
     ) {
@@ -478,7 +626,7 @@ fun AnimatedEqualizer() {
                         transformOrigin = TransformOrigin(0.5f, 1f)
                     }
                     .background(
-                        color = MaterialTheme.colorScheme.primary,
+                        color = accentColor,
                         shape = RoundedCornerShape(2.dp)
                     )
             )
@@ -492,6 +640,9 @@ fun PlayerTrackInfo(
     showLyrics: Boolean,
     onToggleLyrics: () -> Unit
 ) {
+    val qualityBadgeText = track.streamQualityLabel ?: track.source.name
+    val isPreview = track.isPreviewOnly
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -512,7 +663,7 @@ fun PlayerTrackInfo(
             Text(
                 text = if (track.album.isNotBlank()) "${track.artist} • ${track.album}" else track.artist,
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.72f),
+                color = Color.White.copy(alpha = 0.74f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -520,15 +671,20 @@ fun PlayerTrackInfo(
 
         Spacer(modifier = Modifier.width(12.dp))
 
-        OutlinedButton(
+        Surface(
             onClick = onToggleLyrics,
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-            shape = CircleShape
+            shape = CircleShape,
+            color = if (isPreview) Color(0xFFFF9F0A).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.14f),
+            border = BorderStroke(
+                1.dp,
+                if (isPreview) Color(0xFFFF9F0A).copy(alpha = 0.6f) else Color.White.copy(alpha = 0.25f)
+            )
         ) {
             Text(
-                text = if (showLyrics) "Cover" else track.source.name,
+                text = if (showLyrics) "Cover" else qualityBadgeText,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White
+                color = if (isPreview) Color(0xFFFFD60A) else Color.White,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
             )
         }
     }
@@ -543,7 +699,6 @@ fun PlayerLyricsSection(
     modifier: Modifier = Modifier
 ) {
     val highlightColor = dominantColors?.lightVibrant ?: Color.White
-
     val currentLineIndex = remember(currentPosition, lyrics) {
         lyrics.indexOfLast { it.timestamp <= currentPosition }
     }
@@ -583,13 +738,12 @@ fun PlayerLyricsSection(
             else -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     itemsIndexed(lyrics) { index, line ->
-                        val isCurrent = index == currentLineIndex
                         LyricLineItem(
                             line = line,
-                            isCurrent = isCurrent,
+                            isCurrent = index == currentLineIndex,
                             highlightColor = highlightColor
                         )
                     }
@@ -609,9 +763,10 @@ fun LyricLineItem(
         text = if (line.text.isBlank()) "♪" else line.text,
         style = MaterialTheme.typography.bodyLarge.copy(
             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-            fontSize = if (isCurrent) 20.sp else 16.sp
+            fontSize = if (isCurrent) 22.sp else 17.sp,
+            lineHeight = 28.sp
         ),
-        color = if (isCurrent) highlightColor else Color.White.copy(alpha = 0.5f),
+        color = if (isCurrent) highlightColor else Color.White.copy(alpha = 0.45f),
         textAlign = TextAlign.Start,
         modifier = Modifier
             .fillMaxWidth()
@@ -645,10 +800,10 @@ fun PlayerControls(
             totalDuration = totalDuration,
             onSeek = onSeek,
             progressColor = Color.White,
-            trackColor = Color.White.copy(alpha = 0.28f)
+            trackColor = Color.White.copy(alpha = 0.24f)
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -669,21 +824,21 @@ fun PlayerControls(
                     imageVector = Icons.Filled.SkipPrevious,
                     contentDescription = "Previous",
                     tint = Color.White,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(40.dp)
                 )
             }
 
             Box(
                 modifier = Modifier
-                    .size(68.dp)
+                    .size(72.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.16f))
+                    .background(Color.White)
                     .clickable { onPlayPauseClick() },
                 contentAlignment = Alignment.Center
             ) {
                 if (isBuffering) {
                     CircularProgressIndicator(
-                        color = Color.White,
+                        color = Color.Black,
                         modifier = Modifier.size(28.dp),
                         strokeWidth = 2.5.dp
                     )
@@ -691,7 +846,7 @@ fun PlayerControls(
                     Icon(
                         imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = Color.White,
+                        tint = Color.Black,
                         modifier = Modifier.size(38.dp)
                     )
                 }
@@ -702,7 +857,7 @@ fun PlayerControls(
                     imageVector = Icons.Filled.SkipNext,
                     contentDescription = "Next",
                     tint = Color.White,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(40.dp)
                 )
             }
 
@@ -732,6 +887,10 @@ fun PlayerProgressBar(
     } else 0f
     var sliderPosition by remember { mutableFloatStateOf(progress) }
     var isDragging by remember { mutableStateOf(false) }
+    var showRemaining by remember { mutableStateOf(true) }
+
+    val displayPos = if (isDragging) (sliderPosition * totalDuration).toLong() else currentPosition
+    val remaining = (totalDuration - displayPos).coerceAtLeast(0L)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Slider(
@@ -768,14 +927,15 @@ fun PlayerProgressBar(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = formatTime(if (isDragging) (sliderPosition * totalDuration).toLong() else currentPosition),
+                text = formatTime(displayPos),
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White.copy(alpha = 0.7f)
             )
             Text(
-                text = formatTime(totalDuration),
+                text = if (showRemaining && totalDuration > 0) "-${formatTime(remaining)}" else formatTime(totalDuration),
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.7f)
+                color = Color.White.copy(alpha = 0.7f),
+                modifier = Modifier.clickable { showRemaining = !showRemaining }
             )
         }
     }
@@ -794,26 +954,26 @@ fun PlayerVolumeControl(
         Icon(
             imageVector = Icons.AutoMirrored.Filled.VolumeDown,
             contentDescription = "Volume down",
-            tint = Color.White.copy(alpha = 0.7f),
-            modifier = Modifier.size(20.dp)
+            tint = Color.White.copy(alpha = 0.65f),
+            modifier = Modifier.size(18.dp)
         )
 
         Slider(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 10.dp),
             value = volume,
             onValueChange = onVolumeChange,
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,
-                activeTrackColor = Color.White,
-                inactiveTrackColor = Color.White.copy(alpha = 0.28f)
+                activeTrackColor = Color.White.copy(alpha = 0.85f),
+                inactiveTrackColor = Color.White.copy(alpha = 0.22f)
             ),
             thumb = {
-                Canvas(modifier = Modifier.size(12.dp)) {
+                Canvas(modifier = Modifier.size(11.dp)) {
                     drawCircle(
                         color = Color.White,
-                        radius = 6.dp.toPx(),
+                        radius = 5.5.dp.toPx(),
                         center = Offset(size.width / 2f, size.height / 2f)
                     )
                 }
@@ -823,8 +983,8 @@ fun PlayerVolumeControl(
         Icon(
             imageVector = Icons.AutoMirrored.Filled.VolumeUp,
             contentDescription = "Volume up",
-            tint = Color.White.copy(alpha = 0.7f),
-            modifier = Modifier.size(20.dp)
+            tint = Color.White.copy(alpha = 0.65f),
+            modifier = Modifier.size(18.dp)
         )
     }
 }
@@ -855,5 +1015,5 @@ private fun formatTime(millis: Long): String {
     val seconds = (millis / 1000).toInt()
     val minutes = seconds / 60
     val secs = seconds % 60
-    return String.format(java.util.Locale.US, "%d:%02d", minutes, secs)
+    return String.format(Locale.US, "%d:%02d", minutes, secs)
 }

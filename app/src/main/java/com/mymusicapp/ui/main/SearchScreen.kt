@@ -60,9 +60,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mymusicapp.data.api.SpotifyEmbedHelper
 import com.mymusicapp.data.model.Track
+import com.mymusicapp.data.model.TrackSource
 import com.mymusicapp.ui.components.TrackArtwork
 import com.mymusicapp.ui.player.PlayerViewModel
+import java.util.Locale
 
 @Composable
 fun SearchScreen(
@@ -71,12 +74,18 @@ fun SearchScreen(
 ) {
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+    val selectedSource by viewModel.selectedSourceFilter.collectAsStateWithLifecycle()
     val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
     val searchError by viewModel.searchError.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
     val favoriteTracks by viewModel.favoriteTracks.collectAsStateWithLifecycle()
     val favoriteIds = remember(favoriteTracks) { favoriteTracks.map { it.id }.toSet() }
     val keyboardController = LocalSoftwareKeyboardController.current
+
+    val filteredResults = remember(searchResults, selectedSource) {
+        if (selectedSource == null) searchResults
+        else searchResults.filter { it.source == selectedSource }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
@@ -95,6 +104,33 @@ fun SearchScreen(
             }
         )
 
+        if (searchResults.isNotEmpty() && !isSearching) {
+            val availableSources = remember(searchResults) {
+                searchResults.map { it.source }.distinct()
+            }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    FilterChip(
+                        selected = selectedSource == null,
+                        onClick = { viewModel.setSourceFilter(null) },
+                        label = { Text("All (${searchResults.size})") }
+                    )
+                }
+                items(availableSources) { source ->
+                    FilterChip(
+                        selected = selectedSource == source,
+                        onClick = {
+                            viewModel.setSourceFilter(if (selectedSource == source) null else source)
+                        },
+                        label = { Text(source.name.lowercase().replaceFirstChar { it.uppercase() }) }
+                    )
+                }
+            }
+        }
+
         when {
             searchQuery.isNotBlank() && isSearching -> SearchLoading()
             searchQuery.isNotBlank() && searchError != null -> {
@@ -103,10 +139,10 @@ fun SearchScreen(
                     onRetry = { viewModel.search(searchQuery) }
                 )
             }
-            searchQuery.isNotBlank() && searchResults.isEmpty() -> SearchEmptyState()
+            searchQuery.isNotBlank() && filteredResults.isEmpty() -> SearchEmptyState()
             searchQuery.isNotBlank() -> {
                 SearchResultsList(
-                    tracks = searchResults,
+                    tracks = filteredResults,
                     favoriteIds = favoriteIds,
                     playerViewModel = playerViewModel,
                     onToggleFavorite = { viewModel.toggleFavorite(it) },
@@ -145,7 +181,7 @@ fun SearchBar(
             value = queryText,
             onValueChange = onQueryChange,
             modifier = Modifier.weight(1f),
-            placeholder = { Text("Songs, artists, albums & more") },
+            placeholder = { Text("Songs, artists, or Spotify link") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search") },
             trailingIcon = {
                 if (queryText.isNotBlank()) {
@@ -155,7 +191,7 @@ fun SearchBar(
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(14.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { onSearchClick() }),
             colors = TextFieldDefaults.colors(
@@ -188,7 +224,7 @@ fun SearchLoading() {
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "Searching across sources...",
+            text = "Searching YouTube, Spotify, JioSaavn & more...",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -244,7 +280,7 @@ fun SearchEmptyState() {
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Try a different song, artist, or album",
+            text = "Try a different song, artist, or Spotify URL",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
         )
@@ -414,7 +450,16 @@ fun SearchSuggestions(
     onQuerySelected: (String) -> Unit,
     onClearRecent: () -> Unit
 ) {
-    val genres = listOf("Pop", "Rock", "Hip-Hop", "Electronic", "Indie", "R&B", "Bollywood", "Latin")
+    val quickPicks = listOf(
+        "Spotify Global Top 50" to "https://open.spotify.com/playlist/${SpotifyEmbedHelper.PLAYLIST_GLOBAL_TOP_50}",
+        "Spotify Today's Hits" to "https://open.spotify.com/playlist/${SpotifyEmbedHelper.PLAYLIST_TODAYS_TOP_HITS}",
+        "YouTube Music Hits" to "trending music 2025",
+        "Pop" to "pop",
+        "Bollywood" to "arijit singh",
+        "Hip-Hop" to "hip hop",
+        "Electronic" to "electronic",
+        "Rock" to "rock"
+    )
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -424,16 +469,16 @@ fun SearchSuggestions(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Browse by Genre",
+                    text = "Charts & Genres",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(genres) { genre ->
+                    items(quickPicks) { (label, query) ->
                         FilterChip(
                             selected = false,
-                            onClick = { onQuerySelected(genre) },
-                            label = { Text(genre) }
+                            onClick = { onQuerySelected(query) },
+                            label = { Text(label) }
                         )
                     }
                 }
@@ -495,5 +540,5 @@ private fun formatDuration(millis: Long): String {
     val seconds = (millis / 1000).toInt()
     val minutes = seconds / 60
     val secs = seconds % 60
-    return String.format(java.util.Locale.US, "%d:%02d", minutes, secs)
+    return String.format(Locale.US, "%d:%02d", minutes, secs)
 }
