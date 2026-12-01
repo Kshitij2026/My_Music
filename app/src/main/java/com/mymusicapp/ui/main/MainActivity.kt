@@ -68,6 +68,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.mymusicapp.MyMusicApplication
+import com.mymusicapp.ui.components.AmbientArtworkBackground
 import com.mymusicapp.ui.components.AppearanceSettingsSheet
 import com.mymusicapp.ui.components.GlassSurface
 import com.mymusicapp.ui.player.MediaPlaybackService
@@ -208,36 +209,20 @@ fun AppRoot(
     }
 
     Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                when {
-                    glassEffectEnabled && darkThemeEnabled -> Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF1A0D14),
-                            Color(0xFF0A0A0E),
-                            Color(0xFF0F1219)
-                        )
-                    )
-                    glassEffectEnabled && !darkThemeEnabled -> Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFFFFF2F4),
-                            Color(0xFFF6F6FA),
-                            Color(0xFFEDF1F7)
-                        )
-                    )
-                    else -> Brush.verticalGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.surface,
-                            MaterialTheme.colorScheme.surface
-                        )
-                    )
-                }
-            ),
+        modifier = Modifier.fillMaxSize(),
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
+        // Whole-app ambient artwork background (matching Now Playing across all screens)
+        AmbientArtworkBackground(
+            artworkUrl = currentTrack?.artworkUrl,
+            ambientEnabled = ambientModeEnabled,
+            darkThemeEnabled = darkThemeEnabled,
+            glassEffectEnabled = glassEffectEnabled,
+            isFullPlayer = false
+        )
+
         // Content spans full height so scrolling cards visibly pass underneath the floating Glass bars
         Box(
             modifier = Modifier

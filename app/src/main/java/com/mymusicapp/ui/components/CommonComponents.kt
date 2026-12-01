@@ -1,11 +1,19 @@
 package com.mymusicapp.ui.components
 
+import android.graphics.Bitmap
+import android.os.Build
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,13 +32,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BlurOn
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,13 +53,22 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -55,14 +77,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.palette.graphics.Palette
 import coil3.compose.AsyncImage
+import coil3.imageLoader
 import coil3.request.ImageRequest
-import coil3.request.crossfade
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.toBitmap
 import com.mymusicapp.data.model.PlaylistEntity
 import com.mymusicapp.data.model.Track
 import com.mymusicapp.ui.main.MainViewModel
 import com.mymusicapp.ui.player.PlayerViewModel
 import com.mymusicapp.ui.theme.LocalDarkTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun GlassSurface(
@@ -281,7 +309,7 @@ fun AppearanceSettingsSheet(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Full-bleed dynamic artwork glow on Now Playing",
+                        text = "Dynamic artwork glow across the entire app",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -741,6 +769,271 @@ fun BrowseCategorySection(
         )
         if (tracks.isNotEmpty()) {
             HorizontalTrackList(tracks = tracks, playerViewModel = playerViewModel)
+        }
+    }
+}
+
+data class DominantColors(
+    val vibrant: Color?,
+    val darkVibrant: Color?,
+    val lightVibrant: Color?,
+    val muted: Color?,
+    val darkMuted: Color?,
+    val lightMuted: Color?
+)
+
+fun extractDominantColors(bitmap: Bitmap): DominantColors {
+    val palette = Palette.from(bitmap).generate()
+    return DominantColors(
+        vibrant = palette.vibrantSwatch?.rgb?.let { Color(it) },
+        darkVibrant = palette.darkVibrantSwatch?.rgb?.let { Color(it) },
+        lightVibrant = palette.lightVibrantSwatch?.rgb?.let { Color(it) },
+        muted = palette.mutedSwatch?.rgb?.let { Color(it) },
+        darkMuted = palette.darkMutedSwatch?.rgb?.let { Color(it) },
+        lightMuted = palette.lightMutedSwatch?.rgb?.let { Color(it) }
+    )
+}
+
+/**
+ * Shared 120Hz-friendly Apple-Music-style ambient artwork backdrop rendered behind
+ * both the full Now Playing screen and the main app chrome when Ambient Mode is enabled.
+ */
+@Composable
+fun AmbientArtworkBackground(
+    artworkUrl: String?,
+    ambientEnabled: Boolean,
+    darkThemeEnabled: Boolean,
+    glassEffectEnabled: Boolean,
+    isFullPlayer: Boolean = false,
+    onDominantColorsExtracted: ((DominantColors?) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var dominantColors by remember { mutableStateOf<DominantColors?>(null) }
+
+    LaunchedEffect(artworkUrl, ambientEnabled) {
+        if (!ambientEnabled || artworkUrl.isNullOrBlank()) {
+            dominantColors = null
+            onDominantColorsExtracted?.invoke(null)
+            return@LaunchedEffect
+        }
+        val extracted = withContext(Dispatchers.IO) {
+            try {
+                val request = ImageRequest.Builder(context)
+                    .data(artworkUrl)
+                    .size(144, 144)
+                    .allowHardware(false)
+                    .build()
+                val result = context.imageLoader.execute(request)
+                if (result is SuccessResult) extractDominantColors(result.image.toBitmap()) else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+        dominantColors = extracted
+        onDominantColorsExtracted?.invoke(extracted)
+    }
+
+    val animatedMuted by animateColorAsState(
+        targetValue = dominantColors?.muted ?: Color(0xFF47545B),
+        animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+        label = "ambientMuted"
+    )
+    val animatedDarkMuted by animateColorAsState(
+        targetValue = dominantColors?.darkMuted ?: Color(0xFF283137),
+        animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+        label = "ambientDarkMuted"
+    )
+    val animatedVibrant by animateColorAsState(
+        targetValue = dominantColors?.vibrant ?: Color(0xFF8FA4AF),
+        animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+        label = "ambientVibrant"
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .clipToBounds()
+    ) {
+        if (ambientEnabled && !artworkUrl.isNullOrBlank()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Crossfade(targetState = artworkUrl, animationSpec = tween(550), label = "ambientBlur") { url ->
+                    val backdropRequest = remember(url) {
+                        ImageRequest.Builder(context)
+                            .data(url)
+                            .size(144)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = backdropRequest,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .blur(if (isFullPlayer) 38.dp else 44.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                            .graphicsLayer {
+                                scaleX = 1.25f
+                                scaleY = 1.25f
+                            }
+                            .alpha(if (isFullPlayer) 0.85f else if (darkThemeEnabled) 0.72f else 0.45f)
+                    )
+                }
+            }
+
+            if (isFullPlayer || darkThemeEnabled) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    animatedMuted.copy(alpha = if (isFullPlayer) 0.55f else 0.46f),
+                                    animatedDarkMuted.copy(alpha = if (isFullPlayer) 0.65f else 0.62f),
+                                    Color(0xFF12151B).copy(alpha = if (isFullPlayer) 0.85f else 0.80f)
+                                )
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    animatedVibrant.copy(alpha = if (isFullPlayer) 0.28f else 0.20f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = if (isFullPlayer) {
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.14f),
+                                        Color.Black.copy(alpha = 0.18f),
+                                        Color.Black.copy(alpha = 0.42f),
+                                        Color.Black.copy(alpha = 0.62f)
+                                    )
+                                } else {
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.34f),
+                                        Color.Black.copy(alpha = 0.48f),
+                                        Color.Black.copy(alpha = 0.62f)
+                                    )
+                                }
+                            )
+                        )
+                )
+            } else {
+                // Light theme ambient tint: keep dark text razor sharp while carrying album colors
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    animatedMuted.copy(alpha = 0.18f),
+                                    Color(0xFFF6F6FA).copy(alpha = 0.82f),
+                                    Color(0xFFEDF1F7).copy(alpha = 0.90f)
+                                )
+                            )
+                        )
+                )
+            }
+        } else {
+            val fallbackBrush = when {
+                isFullPlayer -> Brush.verticalGradient(listOf(Color(0xFF17171B), Color(0xFF0B0B0D)))
+                glassEffectEnabled && darkThemeEnabled -> Brush.verticalGradient(
+                    colors = listOf(Color(0xFF1A0D14), Color(0xFF0A0A0E), Color(0xFF0F1219))
+                )
+                glassEffectEnabled && !darkThemeEnabled -> Brush.verticalGradient(
+                    colors = listOf(Color(0xFFFFF2F4), Color(0xFFF6F6FA), Color(0xFFEDF1F7))
+                )
+                else -> Brush.verticalGradient(
+                    colors = listOf(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surface)
+                )
+            }
+            Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun GenrePreferencesSheet(
+    availableGenres: List<MainViewModel.GenreOption>,
+    selectedGenreIds: List<String>,
+    onToggleGenre: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Your Favorite Genres",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Pick genres you love to personalize Home recommendations",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                availableGenres.forEach { genre ->
+                    val selected = selectedGenreIds.contains(genre.id)
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onToggleGenre(genre.id) },
+                        label = { Text(genre.label) },
+                        leadingIcon = if (selected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        } else null,
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = Color.White,
+                            selectedLeadingIconColor = Color.White
+                        )
+                    )
+                }
+            }
+
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = Color.White
+                )
+            ) {
+                Text("Done", fontWeight = FontWeight.SemiBold)
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }

@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -109,11 +110,11 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import com.mymusicapp.data.model.LyricLine
 import com.mymusicapp.data.model.Track
+import com.mymusicapp.ui.components.AmbientArtworkBackground
+import com.mymusicapp.ui.components.DominantColors
 import com.mymusicapp.ui.components.TrackArtwork
 import com.mymusicapp.ui.player.MediaPlaybackService
 import com.mymusicapp.ui.player.PlayerViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -144,59 +145,6 @@ fun PlayerScreen(
     var dominantColors by remember { mutableStateOf<DominantColors?>(null) }
     var showLyrics by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-
-    LaunchedEffect(currentTrack?.artworkUrl) {
-        val url = currentTrack?.artworkUrl
-        if (url.isNullOrBlank()) {
-            dominantColors = null
-            return@LaunchedEffect
-        }
-        dominantColors = withContext(Dispatchers.IO) {
-            try {
-                val request = ImageRequest.Builder(context)
-                    .data(url)
-                    .size(160, 160)
-                    .allowHardware(false)
-                    .build()
-                val result = context.imageLoader.execute(request)
-                if (result is SuccessResult) {
-                    extractDominantColors(result.image.toBitmap())
-                } else {
-                    null
-                }
-            } catch (_: Exception) {
-                null
-            }
-        }
-    }
-
-    val animatedMuted by animateColorAsState(
-        targetValue = dominantColors?.muted ?: Color(0xFF47545B),
-        animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
-        label = "ambientMuted"
-    )
-    val animatedDarkMuted by animateColorAsState(
-        targetValue = dominantColors?.darkMuted ?: Color(0xFF283137),
-        animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
-        label = "ambientDarkMuted"
-    )
-    val animatedVibrant by animateColorAsState(
-        targetValue = dominantColors?.vibrant ?: Color(0xFF8FA4AF),
-        animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
-        label = "ambientVibrant"
-    )
-
-    val ambientTransition = rememberInfiniteTransition(label = "ambientMesh")
-    val ambientPulse by ambientTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.12f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ambientPulse"
-    )
 
     Box(
         modifier = Modifier
@@ -204,90 +152,13 @@ fun PlayerScreen(
             .clipToBounds()
             .background(Color(0xFF14171A))
     ) {
-        if (ambientModeEnabled) {
-            // GPU-friendly Apple-Music-style ambient background: tiny decoded art + static blur + gentle glow
-            val artUrl = currentTrack?.artworkUrl
-            if (!artUrl.isNullOrBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Crossfade(targetState = artUrl, animationSpec = tween(550), label = "ambientBlur") { url ->
-                    val backdropRequest = remember(url) {
-                        ImageRequest.Builder(context)
-                            .data(url)
-                            .size(144)
-                            .build()
-                    }
-                    AsyncImage(
-                        model = backdropRequest,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .blur(38.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
-                            .graphicsLayer {
-                                scaleX = 1.25f
-                                scaleY = 1.25f
-                            }
-                            .alpha(0.85f)
-                    )
-                }
-            }
-
-            // Soft multi-stop color wash so background matches the muted/warm/cool tones of artwork
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                animatedMuted.copy(alpha = 0.55f),
-                                animatedDarkMuted.copy(alpha = 0.65f),
-                                Color(0xFF1A2026).copy(alpha = 0.85f)
-                            )
-                        )
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val s = if (isPlaying) ambientPulse else 1f
-                        scaleX = s
-                        scaleY = s
-                    }
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                animatedVibrant.copy(alpha = 0.30f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFF17171B), Color(0xFF0B0B0D))
-                        )
-                    )
-            )
-        }
-
-        // Subtle readability gradient only near bottom controls
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.14f),
-                            Color.Black.copy(alpha = 0.18f),
-                            Color.Black.copy(alpha = 0.42f),
-                            Color.Black.copy(alpha = 0.62f)
-                        )
-                    )
-                )
+        AmbientArtworkBackground(
+            artworkUrl = currentTrack?.artworkUrl,
+            ambientEnabled = ambientModeEnabled,
+            darkThemeEnabled = true,
+            glassEffectEnabled = glassEffectEnabled,
+            isFullPlayer = true,
+            onDominantColorsExtracted = { dominantColors = it }
         )
 
         Column(
@@ -327,6 +198,7 @@ fun PlayerScreen(
                     lyrics = lyrics,
                     isLoading = isLoadingLyrics,
                     dominantColors = dominantColors,
+                    onSeek = { playerViewModel.seekTo(it) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -769,6 +641,7 @@ private fun PlayerLyricsContainer(
     lyrics: List<LyricLine>,
     isLoading: Boolean,
     dominantColors: DominantColors?,
+    onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val currentPosition by playerViewModel.currentPosition.collectAsStateWithLifecycle()
@@ -777,6 +650,7 @@ private fun PlayerLyricsContainer(
         isLoading = isLoading,
         currentPosition = currentPosition,
         dominantColors = dominantColors,
+        onSeek = onSeek,
         modifier = modifier
     )
 }
@@ -935,11 +809,21 @@ fun PlayerLyricsSection(
     isLoading: Boolean,
     currentPosition: Long,
     dominantColors: DominantColors?,
+    onSeek: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val highlightColor = dominantColors?.lightVibrant ?: Color.White
     val currentLineIndex = remember(currentPosition, lyrics) {
         lyrics.indexOfLast { it.timestamp <= currentPosition }
+    }
+    val listState = rememberLazyListState()
+
+    // Auto-scroll active synced line smoothly toward the upper-middle of the viewport
+    LaunchedEffect(currentLineIndex, lyrics.size) {
+        if (currentLineIndex >= 0 && currentLineIndex < lyrics.size) {
+            val targetIndex = (currentLineIndex - 1).coerceAtLeast(0)
+            listState.animateScrollToItem(index = targetIndex)
+        }
     }
 
     Column(
@@ -976,14 +860,21 @@ fun PlayerLyricsSection(
             }
             else -> {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    itemsIndexed(lyrics) { index, line ->
+                    itemsIndexed(
+                        items = lyrics,
+                        key = { index, line -> "${index}_${line.timestamp}" },
+                        contentType = { _, _ -> "lyric_line" }
+                    ) { index, line ->
                         LyricLineItem(
                             line = line,
                             isCurrent = index == currentLineIndex,
-                            highlightColor = highlightColor
+                            highlightColor = highlightColor,
+                            onClick = { onSeek(line.timestamp) }
                         )
                     }
                 }
@@ -996,7 +887,8 @@ fun PlayerLyricsSection(
 fun LyricLineItem(
     line: LyricLine,
     isCurrent: Boolean,
-    highlightColor: Color
+    highlightColor: Color,
+    onClick: () -> Unit = {}
 ) {
     Text(
         text = if (line.text.isBlank()) "♪" else line.text,
@@ -1009,29 +901,10 @@ fun LyricLineItem(
         textAlign = TextAlign.Start,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(vertical = 4.dp, horizontal = 4.dp)
             .animateContentSize()
-    )
-}
-
-data class DominantColors(
-    val vibrant: Color?,
-    val darkVibrant: Color?,
-    val lightVibrant: Color?,
-    val muted: Color?,
-    val darkMuted: Color?,
-    val lightMuted: Color?
-)
-
-private fun extractDominantColors(bitmap: Bitmap): DominantColors {
-    val palette = Palette.from(bitmap).generate()
-    return DominantColors(
-        vibrant = palette.vibrantSwatch?.rgb?.let { Color(it) },
-        darkVibrant = palette.darkVibrantSwatch?.rgb?.let { Color(it) },
-        lightVibrant = palette.lightVibrantSwatch?.rgb?.let { Color(it) },
-        muted = palette.mutedSwatch?.rgb?.let { Color(it) },
-        darkMuted = palette.darkMutedSwatch?.rgb?.let { Color(it) },
-        lightMuted = palette.lightMutedSwatch?.rgb?.let { Color(it) }
     )
 }
 

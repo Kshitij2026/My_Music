@@ -58,10 +58,22 @@ class MainViewModel(
     private val _searchError = MutableStateFlow<String?>(null)
     val searchError: StateFlow<String?> = _searchError
 
-    private val _recentSearches = MutableStateFlow(
-        listOf("Blinding Lights", "The Weeknd", "Arijit Singh", "Dua Lipa")
-    )
+    private val _recentSearches = MutableStateFlow(loadSavedRecentSearches())
     val recentSearches: StateFlow<List<String>> = _recentSearches
+
+    val availableGenres: List<GenreOption> = getAvailableGenreOptions()
+
+    private val _selectedGenres = MutableStateFlow(loadSavedSelectedGenres())
+    val selectedGenres: StateFlow<List<String>> = _selectedGenres
+
+    private val _genreHomeTracks = MutableStateFlow<Map<String, List<Track>>>(emptyMap())
+    val genreHomeTracks: StateFlow<Map<String, List<Track>>> = _genreHomeTracks
+
+    private val _searchBasedHomeQuery = MutableStateFlow("")
+    val searchBasedHomeQuery: StateFlow<String> = _searchBasedHomeQuery
+
+    private val _searchBasedHomeTracks = MutableStateFlow<List<Track>>(emptyList())
+    val searchBasedHomeTracks: StateFlow<List<Track>> = _searchBasedHomeTracks
 
     private val _selectedTab = MutableStateFlow(0)
     val selectedTab: StateFlow<Int> = _selectedTab
@@ -122,10 +134,88 @@ class MainViewModel(
         _browseCategories.value = getDefaultCategories()
         loadTrendingTracks()
         loadBrowseCategoryPreviews()
+        loadPersonalizedHomeFeeds()
     }
 
     fun refreshHome() {
         loadTrendingTracks()
+        loadPersonalizedHomeFeeds()
+    }
+
+    fun toggleGenre(genreId: String) {
+        val current = _selectedGenres.value.toMutableList()
+        if (current.contains(genreId)) {
+            if (current.size > 1) {
+                current.remove(genreId)
+            }
+        } else {
+            current.add(genreId)
+        }
+        _selectedGenres.value = current
+        prefs.edit().putString(Constants.PREF_SELECTED_GENRES, current.joinToString(",")).apply()
+
+        val added = availableGenres.firstOrNull { it.id == genreId && current.contains(genreId) }
+        if (added != null && !_genreHomeTracks.value.containsKey(added.id)) {
+            viewModelScope.launch {
+                val res = repository.searchTracks(added.query, 15)
+                if (res is Result.Success && res.value.isNotEmpty()) {
+                    _genreHomeTracks.value = _genreHomeTracks.value + (added.id to res.value)
+                }
+            }
+        }
+    }
+
+    private fun loadPersonalizedHomeFeeds() {
+        val chosenGenres = _selectedGenres.value
+            .mapNotNull { id -> availableGenres.firstOrNull { it.id == id } }
+        viewModelScope.launch {
+            chosenGenres.forEach { genre ->
+                launch {
+                    val res = repository.searchTracks(genre.query, 15)
+                    if (res is Result.Success && res.value.isNotEmpty()) {
+                        _genreHomeTracks.value = _genreHomeTracks.value + (genre.id to res.value)
+                    }
+                }
+            }
+            val latestSearch = _recentSearches.value.firstOrNull()?.takeIf { it.isNotBlank() }
+            if (latestSearch != null) {
+                loadSearchBasedHomeFeed(latestSearch)
+            }
+        }
+    }
+
+    private suspend fun loadSearchBasedHomeFeed(query: String) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank() || SpotifyEmbedHelper.isSpotifyUrl(cleanQuery)) return
+        val searchRes = repository.searchTracks(cleanQuery, 10)
+        if (searchRes is Result.Success && searchRes.value.isNotEmpty()) {
+            val seed = searchRes.value.first()
+            val related = repository.getRelatedTracks(seed, 10, cleanQuery)
+            val combined = (searchRes.value.take(6) + related)
+                .distinctBy { "${com.mymusicapp.data.repository.normalizeForMatch(it.title)}|${com.mymusicapp.data.repository.normalizeForMatch(it.artist)}" }
+                .take(15)
+            if (combined.isNotEmpty()) {
+                _searchBasedHomeQuery.value = cleanQuery
+                _searchBasedHomeTracks.value = combined
+            }
+        }
+    }
+
+    private fun loadSavedSelectedGenres(): List<String> {
+        val raw = prefs.getString(Constants.PREF_SELECTED_GENRES, null)
+        if (raw.isNullOrBlank()) return listOf("bollywood", "pop")
+        val validIds = getAvailableGenreOptions().map { it.id }.toSet()
+        return raw.split(",").map { it.trim() }.filter { it in validIds }.ifEmpty { listOf("bollywood", "pop") }
+    }
+
+    private fun loadSavedRecentSearches(): List<String> {
+        val raw = prefs.getString(Constants.PREF_RECENT_SEARCHES, null)
+        if (raw == null) return listOf("Blinding Lights", "The Weeknd", "Arijit Singh", "Dua Lipa")
+        return raw.split("|").map { it.trim() }.filter { it.isNotBlank() }
+    }
+
+    private fun saveRecentSearches(searches: List<String>) {
+        prefs.edit().putString(Constants.PREF_RECENT_SEARCHES, searches.joinToString("|")).apply()
     }
 
     private fun loadTrendingTracks() {
@@ -195,9 +285,11 @@ class MainViewModel(
         _isSearching.value = true
         _searchError.value = null
         if (!SpotifyEmbedHelper.isSpotifyUrl(trimmed)) {
-            _recentSearches.value = (listOf(trimmed) + _recentSearches.value.filterNot {
+            val updated = (listOf(trimmed) + _recentSearches.value.filterNot {
                 it.equals(trimmed, ignoreCase = true)
             }).take(10)
+            _recentSearches.value = updated
+            saveRecentSearches(updated)
         }
 
         viewModelScope.launch {
@@ -207,6 +299,9 @@ class MainViewModel(
                 is Result.Success -> {
                     _searchResults.value = result.value
                     repository.prefetchTracks(result.value.take(3))
+                    if (!SpotifyEmbedHelper.isSpotifyUrl(trimmed) && result.value.isNotEmpty()) {
+                        launch { loadSearchBasedHomeFeed(trimmed) }
+                    }
                 }
                 is Result.Failure -> {
                     _searchError.value = result.exception.message ?: "Search failed"
@@ -231,6 +326,7 @@ class MainViewModel(
 
     fun clearRecentSearches() {
         _recentSearches.value = emptyList()
+        saveRecentSearches(emptyList())
     }
 
     fun setSelectedTab(index: Int) {
@@ -267,6 +363,29 @@ class MainViewModel(
         viewModelScope.launch {
             repository.startDownload(track)
         }
+    }
+
+    data class GenreOption(
+        val id: String,
+        val label: String,
+        val query: String
+    )
+
+    private fun getAvailableGenreOptions(): List<GenreOption> {
+        return listOf(
+            GenreOption("bollywood", "Bollywood / Hindi", "hindi bollywood hits 2025"),
+            GenreOption("punjabi", "Punjabi", "punjabi hits 2025"),
+            GenreOption("pop", "Pop", "pop top hits 2025"),
+            GenreOption("hiphop", "Hip-Hop", "hip hop rap hits"),
+            GenreOption("lofi", "Lo-Fi / Chill", "lofi chill beats"),
+            GenreOption("rnb", "R&B & Soul", "rnb soul hits"),
+            GenreOption("rock", "Rock", "rock hits classics"),
+            GenreOption("electronic", "Electronic", "edm house electronic hits"),
+            GenreOption("indie", "Indie", "indian indie chill songs"),
+            GenreOption("tamil", "Tamil", "tamil superhits"),
+            GenreOption("telugu", "Telugu", "telugu top songs"),
+            GenreOption("kpop", "K-Pop", "kpop hits")
+        )
     }
 
     data class BrowseCategory(
