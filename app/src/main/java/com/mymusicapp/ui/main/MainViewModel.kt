@@ -14,7 +14,9 @@ import com.mymusicapp.data.model.Track
 import com.mymusicapp.data.model.TrackSource
 import com.mymusicapp.data.repository.MusicRepository
 import com.mymusicapp.data.repository.Result
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +44,13 @@ class MainViewModel(
         prefs.getBoolean(Constants.PREF_THEME_MODE, true)
     )
     val darkThemeEnabled: StateFlow<Boolean> = _darkThemeEnabled
+
+    private val _videoModeEnabled = MutableStateFlow(
+        prefs.getBoolean(Constants.PREF_VIDEO_MODE, false)
+    )
+    val videoModeEnabled: StateFlow<Boolean> = _videoModeEnabled
+
+    private var liveSearchJob: Job? = null
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery
@@ -128,6 +137,11 @@ class MainViewModel(
     fun setDarkThemeEnabled(enabled: Boolean) {
         _darkThemeEnabled.value = enabled
         prefs.edit().putBoolean(Constants.PREF_THEME_MODE, enabled).apply()
+    }
+
+    fun setVideoModeEnabled(enabled: Boolean) {
+        _videoModeEnabled.value = enabled
+        prefs.edit().putBoolean(Constants.PREF_VIDEO_MODE, enabled).apply()
     }
 
     private fun loadInitialData() {
@@ -273,18 +287,26 @@ class MainViewModel(
     }
 
     fun search(query: String) {
+        liveSearchJob?.cancel()
+        executeSearch(query = query, recordRecent = true)
+    }
+
+    private fun executeSearch(query: String, recordRecent: Boolean) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
             _searchResults.value = emptyList()
             _searchError.value = null
+            _isSearching.value = false
             return
         }
 
-        _searchQuery.value = query
+        if (recordRecent) {
+            _searchQuery.value = query
+        }
         _selectedSourceFilter.value = null
         _isSearching.value = true
         _searchError.value = null
-        if (!SpotifyEmbedHelper.isSpotifyUrl(trimmed)) {
+        if (recordRecent && !SpotifyEmbedHelper.isSpotifyUrl(trimmed)) {
             val updated = (listOf(trimmed) + _recentSearches.value.filterNot {
                 it.equals(trimmed, ignoreCase = true)
             }).take(10)
@@ -292,14 +314,14 @@ class MainViewModel(
             saveRecentSearches(updated)
         }
 
-        viewModelScope.launch {
+        liveSearchJob = viewModelScope.launch {
             val result = repository.searchTracks(trimmed)
             _isSearching.value = false
             when (result) {
                 is Result.Success -> {
                     _searchResults.value = result.value
                     repository.prefetchTracks(result.value.take(3))
-                    if (!SpotifyEmbedHelper.isSpotifyUrl(trimmed) && result.value.isNotEmpty()) {
+                    if (recordRecent && !SpotifyEmbedHelper.isSpotifyUrl(trimmed) && result.value.isNotEmpty()) {
                         launch { loadSearchBasedHomeFeed(trimmed) }
                     }
                 }
@@ -317,10 +339,24 @@ class MainViewModel(
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
-        if (query.isBlank()) {
+        liveSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
             _searchResults.value = emptyList()
             _searchError.value = null
             _selectedSourceFilter.value = null
+            _isSearching.value = false
+            return
+        }
+        if (SpotifyEmbedHelper.isSpotifyUrl(trimmed)) {
+            executeSearch(trimmed, recordRecent = true)
+            return
+        }
+        if (trimmed.length >= 2) {
+            liveSearchJob = viewModelScope.launch {
+                delay(320L)
+                executeSearch(trimmed, recordRecent = false)
+            }
         }
     }
 
@@ -398,18 +434,38 @@ class MainViewModel(
 
     private fun getAvailableGenreOptions(): List<GenreOption> {
         return listOf(
+            GenreOption("english", "English", "english top hits 2025"),
             GenreOption("bollywood", "Bollywood / Hindi", "hindi bollywood hits 2025"),
             GenreOption("punjabi", "Punjabi", "punjabi hits 2025"),
             GenreOption("pop", "Pop", "pop top hits 2025"),
-            GenreOption("hiphop", "Hip-Hop", "hip hop rap hits"),
+            GenreOption("hiphop", "Hip-Hop / Rap", "hip hop rap hits"),
             GenreOption("lofi", "Lo-Fi / Chill", "lofi chill beats"),
+            GenreOption("phonk", "Phonk", "phonk drift bass music"),
             GenreOption("rnb", "R&B & Soul", "rnb soul hits"),
             GenreOption("rock", "Rock", "rock hits classics"),
-            GenreOption("electronic", "Electronic", "edm house electronic hits"),
-            GenreOption("indie", "Indie", "indian indie chill songs"),
+            GenreOption("electronic", "Electronic / EDM", "edm house electronic hits"),
+            GenreOption("indie", "Indie", "indie chill hits"),
             GenreOption("tamil", "Tamil", "tamil superhits"),
             GenreOption("telugu", "Telugu", "telugu top songs"),
-            GenreOption("kpop", "K-Pop", "kpop hits")
+            GenreOption("malayalam", "Malayalam", "malayalam hit songs"),
+            GenreOption("kannada", "Kannada", "kannada hit songs"),
+            GenreOption("marathi", "Marathi", "marathi hit songs"),
+            GenreOption("bengali", "Bengali", "bengali hit songs"),
+            GenreOption("gujarati", "Gujarati", "gujarati hit songs"),
+            GenreOption("bhojpuri", "Bhojpuri", "bhojpuri hit songs"),
+            GenreOption("haryanvi", "Haryanvi", "haryanvi hit songs"),
+            GenreOption("urdu", "Urdu / Sufi", "urdu sufi ghazal songs"),
+            GenreOption("kpop", "K-Pop", "kpop hits"),
+            GenreOption("jpop", "J-Pop / Anime", "jpop anime hits"),
+            GenreOption("spanish", "Spanish / Latin", "latin spanish hits"),
+            GenreOption("jazz", "Jazz", "jazz essentials"),
+            GenreOption("classical", "Classical", "classical instrumental"),
+            GenreOption("country", "Country", "country hits"),
+            GenreOption("metal", "Metal", "heavy metal rock"),
+            GenreOption("acoustic", "Acoustic", "acoustic unplugged songs"),
+            GenreOption("sad", "Sad / Heartbreak", "sad emotional songs"),
+            GenreOption("workout", "Workout / Gym", "workout gym motivation music"),
+            GenreOption("retro", "90s Classics", "90s classic hits")
         )
     }
 

@@ -51,6 +51,8 @@ import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -70,6 +72,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -97,7 +100,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import androidx.palette.graphics.Palette
 import coil3.compose.AsyncImage
 import coil3.imageLoader
@@ -121,8 +128,10 @@ fun PlayerScreen(
     playerViewModel: PlayerViewModel,
     glassEffectEnabled: Boolean = true,
     ambientModeEnabled: Boolean = true,
+    videoModeEnabled: Boolean = false,
     onToggleGlassEffect: (Boolean) -> Unit = {},
     onToggleAmbientMode: (Boolean) -> Unit = {},
+    onToggleVideoMode: (Boolean) -> Unit = {},
     onCloseClick: () -> Unit = {}
 ) {
     val currentTrack by playerViewModel.currentTrack.collectAsStateWithLifecycle()
@@ -134,6 +143,7 @@ fun PlayerScreen(
     val shuffleMode by playerViewModel.shuffleMode.collectAsStateWithLifecycle()
     val repeatMode by playerViewModel.repeatMode.collectAsStateWithLifecycle()
     val volume by playerViewModel.volume.collectAsStateWithLifecycle()
+    val hasVideoStream by playerViewModel.hasVideoStream.collectAsStateWithLifecycle()
     val isFavorite by playerViewModel.isFavorite(currentTrack?.id.orEmpty())
         .collectAsStateWithLifecycle(initialValue = false)
     val playlists by playerViewModel.playlists.collectAsStateWithLifecycle()
@@ -190,6 +200,8 @@ fun PlayerScreen(
                 PlayerArtworkSection(
                     track = currentTrack,
                     isPlaying = isPlaying,
+                    showVideo = videoModeEnabled && hasVideoStream,
+                    exoPlayer = playerViewModel.getExoPlayer(),
                     modifier = Modifier.weight(1f, fill = false)
                 )
             } else {
@@ -213,12 +225,14 @@ fun PlayerScreen(
                         isFavorite = isFavorite,
                         glassEffectEnabled = glassEffectEnabled,
                         ambientModeEnabled = ambientModeEnabled,
+                        videoModeEnabled = videoModeEnabled,
                         onFavoriteClick = { playerViewModel.toggleFavorite(track) },
                         onDownloadClick = { playerViewModel.downloadTrack(track) },
                         onAddToQueueClick = { playerViewModel.addToQueue(track) },
                         onAddToPlaylistClick = { playlistPickerTrack = track },
                         onToggleGlassEffect = onToggleGlassEffect,
-                        onToggleAmbientMode = onToggleAmbientMode
+                        onToggleAmbientMode = onToggleAmbientMode,
+                        onToggleVideoMode = onToggleVideoMode
                     )
                 }
 
@@ -464,14 +478,17 @@ fun PlayerScreen(
     }
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun PlayerArtworkSection(
     track: Track?,
     isPlaying: Boolean,
+    showVideo: Boolean = false,
+    exoPlayer: androidx.media3.exoplayer.ExoPlayer? = null,
     modifier: Modifier = Modifier
 ) {
     val artworkScale by animateFloatAsState(
-        targetValue = if (isPlaying) 1.0f else 0.90f,
+        targetValue = if (isPlaying || showVideo) 1.0f else 0.90f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessLow
@@ -485,21 +502,46 @@ fun PlayerArtworkSection(
             .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        TrackArtwork(
-            artworkUrl = track?.artworkUrl,
-            contentDescription = track?.title ?: "Album artwork",
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .graphicsLayer {
-                    scaleX = artworkScale
-                    scaleY = artworkScale
-                    shadowElevation = if (isPlaying) 24f else 8f
-                    shape = RoundedCornerShape(14.dp)
-                    clip = true
-                },
-            shape = RoundedCornerShape(14.dp)
-        )
+        if (showVideo && exoPlayer != null) {
+            val context = LocalContext.current
+            val playerView = remember(context) {
+                PlayerView(context).apply {
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                }
+            }
+            DisposableEffect(playerView, exoPlayer) {
+                playerView.player = exoPlayer
+                onDispose {
+                    playerView.player = null
+                }
+            }
+            AndroidView(
+                factory = { playerView },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black)
+            )
+        } else {
+            TrackArtwork(
+                artworkUrl = track?.artworkUrl,
+                contentDescription = track?.title ?: "Album artwork",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .graphicsLayer {
+                        scaleX = artworkScale
+                        scaleY = artworkScale
+                        shadowElevation = if (isPlaying) 24f else 8f
+                        shape = RoundedCornerShape(14.dp)
+                        clip = true
+                    },
+                shape = RoundedCornerShape(14.dp)
+            )
+        }
     }
 }
 
@@ -509,31 +551,62 @@ fun PlayerTrackInfoRow(
     isFavorite: Boolean,
     glassEffectEnabled: Boolean,
     ambientModeEnabled: Boolean,
+    videoModeEnabled: Boolean,
     onFavoriteClick: () -> Unit,
     onDownloadClick: () -> Unit,
     onAddToQueueClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
     onToggleGlassEffect: (Boolean) -> Unit,
-    onToggleAmbientMode: (Boolean) -> Unit
+    onToggleAmbientMode: (Boolean) -> Unit,
+    onToggleVideoMode: (Boolean) -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val sourcePill = track.streamQualityLabel ?: track.source.name
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        Surface(
-            shape = CircleShape,
-            color = if (track.isPreviewOnly) {
-                Color(0xFFFF9F0A).copy(alpha = 0.25f)
-            } else {
-                Color.White.copy(alpha = 0.16f)
-            }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = sourcePill,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (track.isPreviewOnly) Color(0xFFFFD60A) else Color.White,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-            )
+            Surface(
+                shape = CircleShape,
+                color = if (track.isPreviewOnly) {
+                    Color(0xFFFF9F0A).copy(alpha = 0.25f)
+                } else {
+                    Color.White.copy(alpha = 0.16f)
+                }
+            ) {
+                Text(
+                    text = sourcePill,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (track.isPreviewOnly) Color(0xFFFFD60A) else Color.White,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = if (videoModeEnabled) Color(0xFFFA243C).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+                modifier = Modifier.clickable { onToggleVideoMode(!videoModeEnabled) }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (videoModeEnabled) Icons.Filled.OndemandVideo else Icons.Filled.MusicNote,
+                        contentDescription = if (videoModeEnabled) "Switch to Audio" else "Switch to Video",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = if (videoModeEnabled) "Video On" else "Video",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -621,6 +694,16 @@ fun PlayerTrackInfoRow(
                             onClick = {
                                 menuExpanded = false
                                 onAddToQueueClick()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Music Video Mode") },
+                            leadingIcon = { Icon(Icons.Filled.OndemandVideo, contentDescription = null) },
+                            trailingIcon = {
+                                if (videoModeEnabled) Icon(Icons.Filled.Check, contentDescription = null)
+                            },
+                            onClick = {
+                                onToggleVideoMode(!videoModeEnabled)
                             }
                         )
                         DropdownMenuItem(

@@ -62,6 +62,7 @@ object Constants {
     const val PREF_THEME_MODE = "theme_mode"
     const val PREF_GLASS_EFFECT = "glass_effect_enabled"
     const val PREF_AMBIENT_MODE = "ambient_mode_enabled"
+    const val PREF_VIDEO_MODE = "video_mode_enabled"
     const val PREF_SELECTED_GENRES = "selected_genres"
     const val PREF_RECENT_SEARCHES = "recent_searches"
     const val PREF_SHUFFLE_MODE = "shuffle_mode"

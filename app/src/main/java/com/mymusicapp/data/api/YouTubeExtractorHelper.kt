@@ -79,6 +79,8 @@ object YouTubeExtractorHelper {
     @Volatile
     private var initialized = false
     private val relatedTracksCache = ConcurrentHashMap<String, List<Track>>()
+    private val audioUrlCache = ConcurrentHashMap<String, String>()
+    private val videoUrlCache = ConcurrentHashMap<String, String>()
 
     fun ensureInitialized() {
         if (!initialized) {
@@ -100,6 +102,15 @@ object YouTubeExtractorHelper {
             } else {
                 runSearch(query, listOf(YoutubeSearchQueryHandlerFactory.VIDEOS), limit)
             }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun searchYouTubeVideos(query: String, limit: Int = 8): List<Track> {
+        ensureInitialized()
+        return try {
+            runSearch(query, listOf(YoutubeSearchQueryHandlerFactory.VIDEOS), limit)
         } catch (_: Exception) {
             emptyList()
         }
@@ -201,6 +212,9 @@ object YouTubeExtractorHelper {
     fun extractYouTubeAudioUrl(videoIdOrUrl: String): String? {
         ensureInitialized()
         val videoId = if (videoIdOrUrl.startsWith("http")) extractVideoId(videoIdOrUrl) else videoIdOrUrl
+        if (videoId.isNotBlank()) {
+            audioUrlCache[videoId]?.let { return it }
+        }
         val url = if (videoIdOrUrl.startsWith("http")) {
             videoIdOrUrl
         } else {
@@ -208,25 +222,69 @@ object YouTubeExtractorHelper {
         }
         return try {
             val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, url)
-            // Cache related streams from the same StreamInfo fetch for instant Up Next
-            if (videoId.isNotBlank()) {
-                val related = extractRelatedFromStreamInfo(streamInfo, 15)
-                if (related.isNotEmpty()) {
-                    relatedTracksCache[videoId] = related
-                }
-            }
-            val audioStreams = streamInfo.audioStreams
-                .filter { it.isUrl && !it.content.isNullOrBlank() }
-
-            // Prefer M4A/AAC for best ExoPlayer compatibility, then Opus/WebM, highest bitrate
-            val bestM4a = audioStreams
-                .filter { it.format == MediaFormat.M4A }
-                .maxByOrNull { it.averageBitrate }
-            val bestAny = audioStreams.maxByOrNull { it.averageBitrate }
-            (bestM4a ?: bestAny)?.content
+            cacheStreamAssets(videoId, streamInfo)
+            extractBestAudioUrl(streamInfo)
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * Extracts a muxed (video + audio) stream URL (preferring <= 720p MP4 for smooth ExoPlayer playback).
+     */
+    fun extractYouTubeVideoUrl(videoIdOrUrl: String): String? {
+        ensureInitialized()
+        val videoId = if (videoIdOrUrl.startsWith("http")) extractVideoId(videoIdOrUrl) else videoIdOrUrl
+        if (videoId.isNotBlank()) {
+            videoUrlCache[videoId]?.let { return it }
+        }
+        val url = if (videoIdOrUrl.startsWith("http")) {
+            videoIdOrUrl
+        } else {
+            "https://www.youtube.com/watch?v=$videoIdOrUrl"
+        }
+        return try {
+            val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, url)
+            cacheStreamAssets(videoId, streamInfo)
+            extractMuxedVideoUrl(streamInfo)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun cacheStreamAssets(videoId: String, streamInfo: StreamInfo) {
+        if (videoId.isBlank()) return
+        val related = extractRelatedFromStreamInfo(streamInfo, 15)
+        if (related.isNotEmpty()) {
+            relatedTracksCache[videoId] = related
+        }
+        extractBestAudioUrl(streamInfo)?.let { audioUrlCache[videoId] = it }
+        extractMuxedVideoUrl(streamInfo)?.let { videoUrlCache[videoId] = it }
+    }
+
+    private fun extractBestAudioUrl(streamInfo: StreamInfo): String? {
+        val audioStreams = streamInfo.audioStreams
+            .filter { it.isUrl && !it.content.isNullOrBlank() }
+        val bestM4a = audioStreams
+            .filter { it.format == MediaFormat.M4A }
+            .maxByOrNull { it.averageBitrate }
+        val bestAny = audioStreams.maxByOrNull { it.averageBitrate }
+        return (bestM4a ?: bestAny)?.content
+    }
+
+    private fun extractMuxedVideoUrl(streamInfo: StreamInfo): String? {
+        val muxed = streamInfo.videoStreams
+            .orEmpty()
+            .filter { it.isUrl && !it.isVideoOnly && !it.content.isNullOrBlank() }
+        if (muxed.isEmpty()) return null
+
+        val resolutionHeight: (org.schabi.newpipe.extractor.stream.VideoStream) -> Int = { vs ->
+            vs.resolution.orEmpty().filter { it.isDigit() }.toIntOrNull() ?: 360
+        }
+        val mp4Muxed = muxed.filter { it.format == MediaFormat.MPEG_4 }
+        val pool = mp4Muxed.ifEmpty { muxed }
+        val capped720 = pool.filter { resolutionHeight(it) <= 720 }
+        return (capped720.ifEmpty { pool }).maxByOrNull { resolutionHeight(it) }?.content
     }
 
     fun extractSoundCloudAudioUrl(trackUrl: String): String? {

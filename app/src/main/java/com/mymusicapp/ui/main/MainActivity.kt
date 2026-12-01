@@ -195,8 +195,13 @@ fun AppRoot(
     val errorMessage by playerViewModel.errorMessage.collectAsStateWithLifecycle()
     val glassEffectEnabled by mainViewModel.glassEffectEnabled.collectAsStateWithLifecycle()
     val ambientModeEnabled by mainViewModel.ambientModeEnabled.collectAsStateWithLifecycle()
+    val videoModeEnabled by mainViewModel.videoModeEnabled.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showAppearanceSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(videoModeEnabled) {
+        playerViewModel.setVideoModeEnabled(videoModeEnabled)
+    }
 
     LaunchedEffect(errorMessage) {
         val message = errorMessage ?: return@LaunchedEffect
@@ -343,8 +348,10 @@ fun AppRoot(
                         playerViewModel = playerViewModel,
                         glassEffectEnabled = glassEffectEnabled,
                         ambientModeEnabled = ambientModeEnabled,
+                        videoModeEnabled = videoModeEnabled,
                         onToggleGlassEffect = { mainViewModel.setGlassEffectEnabled(it) },
                         onToggleAmbientMode = { mainViewModel.setAmbientModeEnabled(it) },
+                        onToggleVideoMode = { mainViewModel.setVideoModeEnabled(it) },
                         onCloseClick = { navController.popBackStack() }
                     )
                 }
@@ -417,9 +424,11 @@ fun AppRoot(
             glassEffectEnabled = glassEffectEnabled,
             ambientModeEnabled = ambientModeEnabled,
             darkThemeEnabled = darkThemeEnabled,
+            videoModeEnabled = videoModeEnabled,
             onToggleGlassEffect = { mainViewModel.setGlassEffectEnabled(it) },
             onToggleAmbientMode = { mainViewModel.setAmbientModeEnabled(it) },
             onToggleDarkTheme = { mainViewModel.setDarkThemeEnabled(it) },
+            onToggleVideoMode = { mainViewModel.setVideoModeEnabled(it) },
             onDismiss = { showAppearanceSheet = false }
         )
     }

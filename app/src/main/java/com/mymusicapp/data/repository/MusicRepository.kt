@@ -41,7 +41,8 @@ import java.util.concurrent.atomic.AtomicInteger
 data class ResolvedStream(
     val url: String,
     val isPreviewOnly: Boolean,
-    val qualityLabel: String
+    val qualityLabel: String,
+    val hasVideo: Boolean = false
 )
 
 // Custom Result sealed class to avoid KSP issues with kotlin.Result
@@ -99,12 +100,14 @@ interface MusicRepository {
     suspend fun getRelatedTracks(
         track: Track,
         limit: Int = 12,
-        searchContext: String? = null
+        searchContext: String? = null,
+        excludeTitleKeys: Set<String> = emptySet()
     ): List<Track>
     suspend fun getTrackById(id: String, source: TrackSource): Result<Track?>
 
     // Streaming
     suspend fun resolveStream(track: Track): Result<ResolvedStream>
+    suspend fun resolveVideoStream(track: Track): Result<ResolvedStream>
     suspend fun resolveStreamUrl(track: Track): Result<String>
     fun prefetchTracks(tracks: List<Track>)
 
@@ -164,6 +167,7 @@ class MusicRepositoryImpl(
     )
 
     private val streamCache = ConcurrentHashMap<String, CachedStream>()
+    private val videoCache = ConcurrentHashMap<String, CachedStream>()
     private val inFlightPrefetches = ConcurrentHashMap.newKeySet<String>()
     private val streamCacheTtlMs = 2 * 60 * 60 * 1000L // 2 hours
 
@@ -327,7 +331,8 @@ class MusicRepositoryImpl(
     override suspend fun getRelatedTracks(
         track: Track,
         limit: Int,
-        searchContext: String?
+        searchContext: String?,
+        excludeTitleKeys: Set<String>
     ): List<Track> = withContext(Dispatchers.IO) {
         try {
             val cleanTitle = cleanTrackTitle(track.title)
@@ -370,7 +375,7 @@ class MusicRepositoryImpl(
                     !isTitleMatchQuery(it, track.title)
             }
 
-            // Build targeted queries tailored to search intent + language + genre + artist
+            // Build targeted queries tailored to search intent + language + genre + artist + fresh discovery
             val contextualQueries = buildList {
                 if (cleanSearch != null) {
                     val langAlreadyInSearch = seedLanguage != null &&
@@ -391,20 +396,29 @@ class MusicRepositoryImpl(
                     add(artistQuery)
                 }
                 when {
-                    seedLanguage != null && seedGenre != null -> add("$seedLanguage $seedGenre songs")
-                    seedLanguage != null -> add("$seedLanguage top hits")
-                    seedGenre != null -> add("$seedGenre top hits")
+                    seedLanguage != null && seedGenre != null -> {
+                        add("$seedLanguage $seedGenre songs")
+                        add("$seedLanguage latest hits")
+                    }
+                    seedLanguage != null -> {
+                        add("$seedLanguage top hits")
+                        add("$seedLanguage trending songs")
+                    }
+                    seedGenre != null -> {
+                        add("$seedGenre top hits")
+                        add("$seedGenre new songs")
+                    }
                 }
                 if (isEmpty()) {
                     add("$cleanTitle similar songs")
                 }
-            }.distinct().take(3)
+            }.distinct().take(4)
 
             val scoredInputs = mutableListOf<Pair<Track, Boolean>>()
             coroutineScope {
                 val saavnRecoJob = async {
                     if (seedSaavnId != null) {
-                        JioSaavnHelper.getRecommendations(seedSaavnId, seedLanguage, 16)
+                        JioSaavnHelper.getRecommendations(seedSaavnId, seedLanguage, 18)
                             .map { it to true }
                     } else {
                         emptyList()
@@ -412,18 +426,18 @@ class MusicRepositoryImpl(
                 }
                 val ytRelatedJob = async {
                     if (ytVideoId != null) {
-                        YouTubeExtractorHelper.getRelatedTracks(ytVideoId, 12)
+                        YouTubeExtractorHelper.getRelatedTracks(ytVideoId, 14)
                             .map { it to true }
                     } else {
                         emptyList()
                     }
                 }
                 val saavnSearchJobs = contextualQueries.map { q ->
-                    async { JioSaavnHelper.searchSongs(q, 10).map { it to false } }
+                    async { JioSaavnHelper.searchSongs(q, 12).map { it to false } }
                 }
                 val deezerJob = async {
                     val dzQuery = cleanSearch ?: primaryArtist.takeIf { it.isNotBlank() } ?: seedGenre
-                    if (!dzQuery.isNullOrBlank()) searchDeezer(dzQuery, 8).map { it to false } else emptyList()
+                    if (!dzQuery.isNullOrBlank()) searchDeezer(dzQuery, 10).map { it to false } else emptyList()
                 }
 
                 scoredInputs.addAll(saavnRecoJob.await())
@@ -435,18 +449,41 @@ class MusicRepositoryImpl(
             if (scoredInputs.isEmpty()) {
                 val ytQuery = contextualQueries.firstOrNull() ?: "$primaryArtist $seedLanguage songs".trim()
                 scoredInputs.addAll(
-                    YouTubeExtractorHelper.searchYouTubeMusic(ytQuery.ifBlank { "top songs" }, 10).map { it to false }
+                    YouTubeExtractorHelper.searchYouTubeMusic(ytQuery.ifBlank { "top songs" }, 12).map { it to false }
                 )
             }
 
-            val ranked = rankRelatedCandidates(
+            var ranked = rankRelatedCandidates(
                 seedTrack = track,
                 seedLanguage = seedLanguage,
                 seedGenre = seedGenre,
                 searchContext = cleanSearch,
                 scoredInputs = scoredInputs,
-                limit = limit
+                limit = limit,
+                excludeTitleKeys = excludeTitleKeys
             )
+
+            // If heavy session exclusions exhausted direct matches, pull fresh same-language / discovery tracks
+            if (ranked.size < limit / 2) {
+                val discoveryQuery = when {
+                    seedLanguage != null && seedGenre != null -> "$seedLanguage $seedGenre mix"
+                    seedLanguage != null -> "$seedLanguage superhit songs"
+                    seedGenre != null -> "$seedGenre popular songs"
+                    else -> "top viral songs"
+                }
+                val extra = (JioSaavnHelper.searchSongs(discoveryQuery, 18) +
+                    YouTubeExtractorHelper.searchYouTubeMusic(discoveryQuery, 10))
+                    .map { it to false }
+                ranked = rankRelatedCandidates(
+                    seedTrack = track,
+                    seedLanguage = seedLanguage,
+                    seedGenre = seedGenre,
+                    searchContext = cleanSearch,
+                    scoredInputs = scoredInputs + extra,
+                    limit = limit,
+                    excludeTitleKeys = excludeTitleKeys
+                )
+            }
 
             // Pre-cache JioSaavn URLs we already fetched so next songs play instantly
             ranked.forEach { related ->
@@ -634,6 +671,62 @@ class MusicRepositoryImpl(
             streamCache[track.id] = CachedStream(result.value, System.currentTimeMillis())
         }
         result
+    }
+
+    override suspend fun resolveVideoStream(track: Track): Result<ResolvedStream> = withContext(Dispatchers.IO) {
+        val cached = videoCache[track.id]
+        if (cached != null && (System.currentTimeMillis() - cached.cachedAtMs) < streamCacheTtlMs) {
+            return@withContext Result.success(cached.stream)
+        }
+
+        val directVideoId = when (track.source) {
+            TrackSource.YOUTUBE -> track.id.removePrefix("youtube_")
+            TrackSource.PIPED -> track.id.removePrefix("piped_")
+            TrackSource.INVIDIOUS -> track.id.removePrefix("invidious_")
+            else -> null
+        }?.takeIf { it.isNotBlank() }
+
+        if (directVideoId != null) {
+            val videoUrl = YouTubeExtractorHelper.extractYouTubeVideoUrl(directVideoId)
+            if (!videoUrl.isNullOrBlank()) {
+                val resolved = ResolvedStream(
+                    url = videoUrl,
+                    isPreviewOnly = false,
+                    qualityLabel = "Video Stream",
+                    hasVideo = true
+                )
+                videoCache[track.id] = CachedStream(resolved, System.currentTimeMillis())
+                return@withContext Result.success(resolved)
+            }
+        }
+
+        val cleanTitle = cleanTrackTitle(track.title)
+        val cleanArtist = extractPrimaryArtist(track.artist)
+        val videoQuery = "$cleanTitle $cleanArtist official video".trim()
+        val candidates = YouTubeExtractorHelper.searchYouTubeVideos(videoQuery, 5)
+            .ifEmpty { YouTubeExtractorHelper.searchYouTubeMusic("$cleanTitle $cleanArtist".trim(), 5) }
+
+        val ordered = buildList {
+            findBestTrackMatch(track.title, track.artist, candidates)?.let { add(it) }
+            addAll(candidates)
+        }.distinctBy { it.id }
+
+        for (candidate in ordered.take(3)) {
+            val vid = candidate.id.removePrefix("youtube_")
+            val videoUrl = YouTubeExtractorHelper.extractYouTubeVideoUrl(vid)
+            if (!videoUrl.isNullOrBlank()) {
+                val resolved = ResolvedStream(
+                    url = videoUrl,
+                    isPreviewOnly = false,
+                    qualityLabel = "YouTube Video",
+                    hasVideo = true
+                )
+                videoCache[track.id] = CachedStream(resolved, System.currentTimeMillis())
+                return@withContext Result.success(resolved)
+            }
+        }
+
+        Result.failure(Exception("Music video unavailable for ${track.title}"))
     }
 
     private suspend fun resolveYouTubeByVideoId(videoId: String, track: Track): Result<ResolvedStream> {
@@ -1458,7 +1551,8 @@ fun rankRelatedCandidates(
     seedGenre: String?,
     searchContext: String?,
     scoredInputs: List<Pair<Track, Boolean>>,
-    limit: Int
+    limit: Int,
+    excludeTitleKeys: Set<String> = emptySet()
 ): List<Track> {
     val seedNormArtist = normalizeForMatch(extractPrimaryArtist(seedTrack.artist))
     val seedGenreLower = seedGenre?.trim()?.lowercase().orEmpty()
@@ -1468,8 +1562,11 @@ fun rankRelatedCandidates(
 
     val evaluated = scoredInputs
         .filter { (cand, _) ->
+            val normCand = normalizeForMatch(cand.title)
             cand.title.isNotBlank() &&
                 cand.id != seedTrack.id &&
+                normCand.isNotBlank() &&
+                normCand !in excludeTitleKeys &&
                 !isSameSongOrVariant(seedTrack.title, cand.title)
         }
         .map { (cand, isNativeReco) ->

@@ -225,5 +225,17 @@ class MusicAppUnitTest {
         assertEquals("js_pa", ranked.first().id)
         assertTrue(ranked.any { it.id == "js_as" })
         assertEquals(2, ranked.size)
+
+        val excluded = rankRelatedCandidates(
+            seedTrack = seed,
+            seedLanguage = "punjabi",
+            seedGenre = "Pop",
+            searchContext = "coke studio punjabi",
+            scoredInputs = listOf(wrongLang to false, sameArtist to false, sameLangNative to true),
+            limit = 5,
+            excludeTitleKeys = setOf("kana yaari")
+        )
+        assertFalse(excluded.any { it.id == "js_pa" })
+        assertEquals("js_as", excluded.first().id)
     }
 }

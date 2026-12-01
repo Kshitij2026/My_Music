@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import com.mymusicapp.data.model.LyricLine
 import com.mymusicapp.data.model.PlaylistEntity
 import com.mymusicapp.data.model.Track
@@ -60,6 +61,12 @@ class PlayerViewModel(
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage
 
+    private val _videoModeEnabled = MutableStateFlow(false)
+    val videoModeEnabled: StateFlow<Boolean> = _videoModeEnabled
+
+    private val _hasVideoStream = MutableStateFlow(false)
+    val hasVideoStream: StateFlow<Boolean> = _hasVideoStream
+
     val playlists: StateFlow<List<PlaylistEntity>> = repository.getAllPlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -113,9 +120,14 @@ class PlayerViewModel(
             _errorMessage.value = message
         }
 
+        service.setVideoAvailableListener { available ->
+            _hasVideoStream.value = available
+        }
+
         _shuffleMode.value = service.getShuffleMode()
         _repeatMode.value = service.getRepeatMode()
         service.setVolume(_volume.value)
+        service.setVideoModeEnabled(_videoModeEnabled.value)
 
         pendingPlayRequest?.let { req ->
             pendingPlayRequest = null
@@ -174,6 +186,13 @@ class PlayerViewModel(
         _volume.value = clamped
         playbackService?.setVolume(clamped)
     }
+
+    fun setVideoModeEnabled(enabled: Boolean) {
+        _videoModeEnabled.value = enabled
+        playbackService?.setVideoModeEnabled(enabled)
+    }
+
+    fun getExoPlayer(): ExoPlayer? = playbackService?.getExoPlayer()
 
     fun addToQueue(track: Track) {
         playbackService?.addToQueue(track)

@@ -23,6 +23,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -64,11 +65,15 @@ class MediaPlaybackService : MediaSessionService() {
     private var resolveJob: Job? = null
     private var artworkJob: Job? = null
     private var relatedJob: Job? = null
+    private var videoSwitchJob: Job? = null
 
     private var currentTrack: Track? = null
     private var currentArtworkBitmap: Bitmap? = null
     private var currentArtworkUrl: String? = null
     private var currentSearchContext: String? = null
+    private var videoModeEnabled = false
+    private var currentHasVideo = false
+    private val sessionPlayedKeys = mutableSetOf<String>()
     private var trackQueue: MutableList<Track> = mutableListOf()
     private var currentQueueIndex = 0
     private var shuffleMode = false
@@ -79,6 +84,7 @@ class MediaPlaybackService : MediaSessionService() {
     private var currentTrackListener: ((Track?) -> Unit)? = null
     private var queueListener: ((List<Track>, Int) -> Unit)? = null
     private var errorListener: ((String?) -> Unit)? = null
+    private var videoAvailableListener: ((Boolean) -> Unit)? = null
 
     enum class PlaybackState {
         IDLE,
@@ -152,6 +158,13 @@ class MediaPlaybackService : MediaSessionService() {
             override fun onPlayerError(error: PlaybackException) {
                 notifyPlaybackState(PlaybackState.ERROR)
                 errorListener?.invoke(error.localizedMessage ?: "Playback failed")
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0 && !currentHasVideo) {
+                    currentHasVideo = true
+                    videoAvailableListener?.invoke(true)
+                }
             }
         })
 
@@ -259,10 +272,16 @@ class MediaPlaybackService : MediaSessionService() {
         track: Track,
         queue: List<Track> = emptyList(),
         startIndex: Int = 0,
-        searchContext: String? = null
+        searchContext: String? = null,
+        internalAdvance: Boolean = false
     ) {
         relatedJob?.cancel()
+        videoSwitchJob?.cancel()
         currentSearchContext = searchContext?.trim()?.takeIf { it.isNotBlank() }
+
+        if (!internalAdvance && queue.isNotEmpty()) {
+            sessionPlayedKeys.clear()
+        }
 
         if (queue.isNotEmpty()) {
             trackQueue = queue.toMutableList()
@@ -272,12 +291,16 @@ class MediaPlaybackService : MediaSessionService() {
             if (existingIdx >= 0) {
                 currentQueueIndex = existingIdx
             } else {
+                sessionPlayedKeys.clear()
                 trackQueue = mutableListOf(track)
                 currentQueueIndex = 0
             }
         }
 
+        normalizeForMatch(track.title).takeIf { it.isNotBlank() }?.let { sessionPlayedKeys.add(it) }
         currentTrack = track
+        currentHasVideo = false
+        videoAvailableListener?.invoke(false)
         promoteToForeground()
         loadNotificationArtwork(track.artworkUrl)
         notifyTrackChanged(track)
@@ -290,7 +313,12 @@ class MediaPlaybackService : MediaSessionService() {
             val repository = (application as MyMusicApplication).getRepository()
             launch(Dispatchers.IO) { runCatching { repository.recordTrackPlayed(track) } }
             val resolvedResult = withContext(Dispatchers.IO) {
-                repository.resolveStream(track)
+                if (videoModeEnabled) {
+                    val videoRes = repository.resolveVideoStream(track)
+                    if (videoRes is Result.Success) videoRes else repository.resolveStream(track)
+                } else {
+                    repository.resolveStream(track)
+                }
             }
 
             when (resolvedResult) {
@@ -302,6 +330,8 @@ class MediaPlaybackService : MediaSessionService() {
                         streamQualityLabel = resolved.qualityLabel
                     )
                     currentTrack = resolvedTrack
+                    currentHasVideo = resolved.hasVideo
+                    videoAvailableListener?.invoke(currentHasVideo)
                     if (currentQueueIndex in trackQueue.indices) {
                         trackQueue[currentQueueIndex] = resolvedTrack
                     }
@@ -319,9 +349,14 @@ class MediaPlaybackService : MediaSessionService() {
                         repository.prefetchTracks(upcoming)
                     }
 
-                    // Auto-populate Up Next with similar same-language/same-genre/search tracks
+                    // Auto-populate Up Next with fresh, unplayed related tracks so queue never loops
                     if (trackQueue.size - 1 - currentQueueIndex < 4) {
-                        ensureUpcomingQueue(resolvedTrack, currentSearchContext)
+                        val seedForChain = if (sessionPlayedKeys.size > 3) {
+                            trackQueue.lastOrNull() ?: resolvedTrack
+                        } else {
+                            resolvedTrack
+                        }
+                        ensureUpcomingQueue(seedForChain, currentSearchContext)
                     }
                 }
                 is Result.Failure -> {
@@ -332,23 +367,28 @@ class MediaPlaybackService : MediaSessionService() {
         }
     }
 
+    private fun buildExcludeTitleKeys(): Set<String> {
+        val keys = mutableSetOf<String>()
+        trackQueue.forEach { normalizeForMatch(it.title).takeIf { k -> k.isNotBlank() }?.let(keys::add) }
+        keys.addAll(sessionPlayedKeys)
+        return keys
+    }
+
     private fun ensureUpcomingQueue(seedTrack: Track, searchCtx: String?) {
         relatedJob?.cancel()
         relatedJob = serviceScope.launch {
             val repository = (application as MyMusicApplication).getRepository()
+            val excludeKeys = buildExcludeTitleKeys()
             val related = withContext(Dispatchers.IO) {
-                repository.getRelatedTracks(seedTrack, 12, searchCtx)
+                repository.getRelatedTracks(seedTrack, 12, searchCtx, excludeKeys)
             }
             ensureActive()
             if (related.isEmpty()) return@launch
 
-            val existingKeys = trackQueue.map {
-                "${normalizeForMatch(it.title)}|${normalizeForMatch(it.artist)}"
-            }.toMutableSet()
-
+            val existingTitles = buildExcludeTitleKeys().toMutableSet()
             val additions = related.filter { candidate ->
-                val key = "${normalizeForMatch(candidate.title)}|${normalizeForMatch(candidate.artist)}"
-                existingKeys.add(key)
+                val normTitle = normalizeForMatch(candidate.title)
+                normTitle.isNotBlank() && existingTitles.add(normTitle)
             }
 
             if (additions.isNotEmpty()) {
@@ -365,41 +405,55 @@ class MediaPlaybackService : MediaSessionService() {
                 exoPlayer?.seekTo(0)
                 exoPlayer?.playWhenReady = true
             }
-            Player.REPEAT_MODE_ALL -> {
-                playNext()
-            }
-            else -> {
-                if (currentQueueIndex < trackQueue.lastIndex || shuffleMode) {
-                    playNext()
-                } else {
-                    val seed = currentTrack ?: return
-                    val activeSearch = currentSearchContext
-                    relatedJob?.cancel()
-                    relatedJob = serviceScope.launch {
-                        val repository = (application as MyMusicApplication).getRepository()
-                        val related = withContext(Dispatchers.IO) {
-                            repository.getRelatedTracks(seed, 12, activeSearch)
-                        }
-                        ensureActive()
-                        if (related.isNotEmpty()) {
-                            val existingKeys = trackQueue.map {
-                                "${normalizeForMatch(it.title)}|${normalizeForMatch(it.artist)}"
-                            }.toMutableSet()
-                            val additions = related.filter { cand ->
-                                val key = "${normalizeForMatch(cand.title)}|${normalizeForMatch(cand.artist)}"
-                                existingKeys.add(key)
-                            }
-                            if (additions.isNotEmpty()) {
-                                trackQueue.addAll(additions)
-                                notifyQueueChanged()
-                                playNext()
-                            }
-                        }
+            else -> playNext()
+        }
+    }
+
+    fun setVideoModeEnabled(enabled: Boolean) {
+        if (videoModeEnabled == enabled) return
+        videoModeEnabled = enabled
+        val track = currentTrack ?: return
+
+        if (enabled && !currentHasVideo) {
+            videoSwitchJob?.cancel()
+            videoSwitchJob = serviceScope.launch {
+                val repository = (application as MyMusicApplication).getRepository()
+                val videoResult = withContext(Dispatchers.IO) {
+                    repository.resolveVideoStream(track)
+                }
+                ensureActive()
+                if (videoResult is Result.Success) {
+                    val resolved = videoResult.value
+                    val resumePos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                    val wasPlaying = exoPlayer?.playWhenReady ?: true
+                    val updated = track.copy(
+                        streamUrl = resolved.url,
+                        isPreviewOnly = resolved.isPreviewOnly,
+                        streamQualityLabel = resolved.qualityLabel
+                    )
+                    currentTrack = updated
+                    currentHasVideo = true
+                    if (currentQueueIndex in trackQueue.indices) {
+                        trackQueue[currentQueueIndex] = updated
+                    }
+                    notifyTrackChanged(updated)
+                    videoAvailableListener?.invoke(true)
+                    exoPlayer?.let { player ->
+                        player.setMediaItem(createMediaItem(updated, resolved.url))
+                        player.seekTo(resumePos)
+                        player.prepare()
+                        player.playWhenReady = wasPlaying
                     }
                 }
             }
+        } else if (!enabled) {
+            videoSwitchJob?.cancel()
+            currentHasVideo = false
+            videoAvailableListener?.invoke(false)
         }
     }
+
+    fun getExoPlayer(): ExoPlayer? = exoPlayer
 
     fun playPause() {
         exoPlayer?.let { player ->
@@ -419,18 +473,54 @@ class MediaPlaybackService : MediaSessionService() {
     fun playNext() {
         if (trackQueue.isEmpty()) return
 
-        currentQueueIndex = if (shuffleMode && trackQueue.size > 1) {
-            var nextIdx = currentQueueIndex
-            while (nextIdx == currentQueueIndex) {
-                nextIdx = (trackQueue.indices).random()
-            }
-            nextIdx
-        } else {
-            (currentQueueIndex + 1) % trackQueue.size
+        if (repeatMode == Player.REPEAT_MODE_ALL) {
+            currentQueueIndex = (currentQueueIndex + 1) % trackQueue.size
+            playTrack(trackQueue[currentQueueIndex], trackQueue, currentQueueIndex, currentSearchContext, internalAdvance = true)
+            return
         }
 
-        val nextTrack = trackQueue[currentQueueIndex]
-        playTrack(nextTrack, trackQueue, currentQueueIndex, currentSearchContext)
+        // Advance only to genuinely unplayed upcoming songs instead of wrapping around
+        val upcomingUnplayed = ((currentQueueIndex + 1)..trackQueue.lastIndex).filter { idx ->
+            val normTitle = normalizeForMatch(trackQueue[idx].title)
+            normTitle.isNotBlank() && normTitle !in sessionPlayedKeys
+        }
+
+        val chosenIndex = if (shuffleMode && upcomingUnplayed.isNotEmpty()) {
+            upcomingUnplayed.random()
+        } else {
+            upcomingUnplayed.firstOrNull()
+        }
+
+        if (chosenIndex != null) {
+            currentQueueIndex = chosenIndex
+            playTrack(trackQueue[currentQueueIndex], trackQueue, currentQueueIndex, currentSearchContext, internalAdvance = true)
+            return
+        }
+
+        // Queue reached end: fetch fresh unplayed songs instead of looping to track #0
+        val seed = trackQueue.lastOrNull() ?: currentTrack ?: return
+        val activeSearch = currentSearchContext
+        relatedJob?.cancel()
+        relatedJob = serviceScope.launch {
+            val repository = (application as MyMusicApplication).getRepository()
+            val excludeKeys = buildExcludeTitleKeys()
+            val freshTracks = withContext(Dispatchers.IO) {
+                repository.getRelatedTracks(seed, 12, activeSearch, excludeKeys)
+            }
+            ensureActive()
+            val seen = excludeKeys.toMutableSet()
+            val additions = freshTracks.filter { cand ->
+                val normTitle = normalizeForMatch(cand.title)
+                normTitle.isNotBlank() && seen.add(normTitle)
+            }
+            if (additions.isNotEmpty()) {
+                val startOfNew = trackQueue.size
+                trackQueue.addAll(additions)
+                notifyQueueChanged()
+                currentQueueIndex = startOfNew
+                playTrack(trackQueue[currentQueueIndex], trackQueue, currentQueueIndex, activeSearch, internalAdvance = true)
+            }
+        }
     }
 
     fun playPrevious() {
@@ -441,14 +531,16 @@ class MediaPlaybackService : MediaSessionService() {
             return
         }
 
-        currentQueueIndex = if (shuffleMode && trackQueue.size > 1) {
-            (trackQueue.indices).random()
+        currentQueueIndex = if (currentQueueIndex > 0) {
+            currentQueueIndex - 1
+        } else if (repeatMode == Player.REPEAT_MODE_ALL) {
+            trackQueue.lastIndex
         } else {
-            (currentQueueIndex - 1 + trackQueue.size) % trackQueue.size
+            0
         }
 
         val prevTrack = trackQueue[currentQueueIndex]
-        playTrack(prevTrack, trackQueue, currentQueueIndex, currentSearchContext)
+        playTrack(prevTrack, trackQueue, currentQueueIndex, currentSearchContext, internalAdvance = true)
     }
 
     fun seekTo(position: Long) {
@@ -536,6 +628,11 @@ class MediaPlaybackService : MediaSessionService() {
 
     fun setErrorListener(listener: (String?) -> Unit) {
         errorListener = listener
+    }
+
+    fun setVideoAvailableListener(listener: (Boolean) -> Unit) {
+        videoAvailableListener = listener
+        listener(currentHasVideo)
     }
 
     private fun notifyPlaybackState(state: PlaybackState) {
@@ -714,6 +811,7 @@ class MediaPlaybackService : MediaSessionService() {
         resolveJob?.cancel()
         artworkJob?.cancel()
         relatedJob?.cancel()
+        videoSwitchJob?.cancel()
         serviceScope.cancel()
         mediaSession?.release()
         mediaSession = null
