@@ -146,6 +146,7 @@ fun SearchScreen(
             searchQuery.isNotBlank() -> {
                 SearchResultsList(
                     tracks = filteredResults,
+                    searchQuery = searchQuery,
                     favoriteIds = favoriteIds,
                     playerViewModel = playerViewModel,
                     onToggleFavorite = { viewModel.toggleFavorite(it) },
@@ -304,6 +305,7 @@ fun SearchEmptyState() {
 @Composable
 fun SearchResultsList(
     tracks: List<Track>,
+    searchQuery: String,
     favoriteIds: Set<String>,
     playerViewModel: PlayerViewModel,
     onToggleFavorite: (Track) -> Unit,
@@ -319,13 +321,18 @@ fun SearchResultsList(
                 track = track,
                 isFavorite = favoriteIds.contains(track.id),
                 onClick = {
-                    // Build a queue starting with the tapped song followed by other unique tracks
-                    val clickedNormTitle = com.mymusicapp.data.repository.normalizeForMatch(track.title)
-                    val uniqueTail = tracks
-                        .drop(index + 1)
-                        .filter { com.mymusicapp.data.repository.normalizeForMatch(it.title) != clickedNormTitle }
-                        .distinctBy { com.mymusicapp.data.repository.normalizeForMatch(it.title) }
-                    playerViewModel.playTrack(track, listOf(track) + uniqueTail, 0)
+                    val queue = com.mymusicapp.data.repository.buildSearchPlaybackQueue(
+                        clickedTrack = track,
+                        clickedIndex = index,
+                        searchResults = tracks,
+                        searchQuery = searchQuery
+                    )
+                    playerViewModel.playTrack(
+                        track = track,
+                        queue = queue,
+                        index = 0,
+                        searchContext = searchQuery
+                    )
                 },
                 onAddToQueueClick = { playerViewModel.addToQueue(track) },
                 onToggleFavorite = { onToggleFavorite(track) },

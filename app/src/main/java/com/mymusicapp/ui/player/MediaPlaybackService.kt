@@ -48,6 +48,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -66,6 +67,7 @@ class MediaPlaybackService : MediaSessionService() {
     private var currentTrack: Track? = null
     private var currentArtworkBitmap: Bitmap? = null
     private var currentArtworkUrl: String? = null
+    private var currentSearchContext: String? = null
     private var trackQueue: MutableList<Track> = mutableListOf()
     private var currentQueueIndex = 0
     private var shuffleMode = false
@@ -207,7 +209,15 @@ class MediaPlaybackService : MediaSessionService() {
         }
     }
 
-    fun playTrack(track: Track, queue: List<Track> = emptyList(), startIndex: Int = 0) {
+    fun playTrack(
+        track: Track,
+        queue: List<Track> = emptyList(),
+        startIndex: Int = 0,
+        searchContext: String? = null
+    ) {
+        relatedJob?.cancel()
+        currentSearchContext = searchContext?.trim()?.takeIf { it.isNotBlank() }
+
         if (queue.isNotEmpty()) {
             trackQueue = queue.toMutableList()
             currentQueueIndex = startIndex.coerceIn(0, trackQueue.lastIndex)
@@ -263,9 +273,9 @@ class MediaPlaybackService : MediaSessionService() {
                         repository.prefetchTracks(upcoming)
                     }
 
-                    // Auto-populate Up Next with related songs if fewer than 3 tracks remain
-                    if (trackQueue.size - 1 - currentQueueIndex < 3) {
-                        ensureUpcomingQueue(resolvedTrack)
+                    // Auto-populate Up Next with similar same-language/same-genre/search tracks
+                    if (trackQueue.size - 1 - currentQueueIndex < 4) {
+                        ensureUpcomingQueue(resolvedTrack, currentSearchContext)
                     }
                 }
                 is Result.Failure -> {
@@ -276,13 +286,14 @@ class MediaPlaybackService : MediaSessionService() {
         }
     }
 
-    private fun ensureUpcomingQueue(seedTrack: Track) {
+    private fun ensureUpcomingQueue(seedTrack: Track, searchCtx: String?) {
         relatedJob?.cancel()
         relatedJob = serviceScope.launch {
             val repository = (application as MyMusicApplication).getRepository()
             val related = withContext(Dispatchers.IO) {
-                repository.getRelatedTracks(seedTrack, 12)
+                repository.getRelatedTracks(seedTrack, 12, searchCtx)
             }
+            ensureActive()
             if (related.isEmpty()) return@launch
 
             val existingKeys = trackQueue.map {
@@ -316,15 +327,27 @@ class MediaPlaybackService : MediaSessionService() {
                     playNext()
                 } else {
                     val seed = currentTrack ?: return
-                    serviceScope.launch {
+                    val activeSearch = currentSearchContext
+                    relatedJob?.cancel()
+                    relatedJob = serviceScope.launch {
                         val repository = (application as MyMusicApplication).getRepository()
                         val related = withContext(Dispatchers.IO) {
-                            repository.getRelatedTracks(seed, 10)
+                            repository.getRelatedTracks(seed, 12, activeSearch)
                         }
+                        ensureActive()
                         if (related.isNotEmpty()) {
-                            trackQueue.addAll(related)
-                            notifyQueueChanged()
-                            playNext()
+                            val existingKeys = trackQueue.map {
+                                "${normalizeForMatch(it.title)}|${normalizeForMatch(it.artist)}"
+                            }.toMutableSet()
+                            val additions = related.filter { cand ->
+                                val key = "${normalizeForMatch(cand.title)}|${normalizeForMatch(cand.artist)}"
+                                existingKeys.add(key)
+                            }
+                            if (additions.isNotEmpty()) {
+                                trackQueue.addAll(additions)
+                                notifyQueueChanged()
+                                playNext()
+                            }
                         }
                     }
                 }
@@ -361,7 +384,7 @@ class MediaPlaybackService : MediaSessionService() {
         }
 
         val nextTrack = trackQueue[currentQueueIndex]
-        playTrack(nextTrack, trackQueue, currentQueueIndex)
+        playTrack(nextTrack, trackQueue, currentQueueIndex, currentSearchContext)
     }
 
     fun playPrevious() {
@@ -379,7 +402,7 @@ class MediaPlaybackService : MediaSessionService() {
         }
 
         val prevTrack = trackQueue[currentQueueIndex]
-        playTrack(prevTrack, trackQueue, currentQueueIndex)
+        playTrack(prevTrack, trackQueue, currentQueueIndex, currentSearchContext)
     }
 
     fun seekTo(position: Long) {

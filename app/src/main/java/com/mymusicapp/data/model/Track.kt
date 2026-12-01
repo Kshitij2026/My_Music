@@ -25,7 +25,8 @@ data class Track(
     val isDownloaded: Boolean = false,
     val localFilePath: String? = null,
     val isPreviewOnly: Boolean = false,
-    val streamQualityLabel: String? = null
+    val streamQualityLabel: String? = null,
+    val language: String? = null
 )
 
 @Serializable
@@ -69,7 +70,8 @@ data class TrackEntity(
     val isDownloaded: Boolean = false,
     val localFilePath: String? = null,
     val dateAdded: Long = System.currentTimeMillis(),
-    val lastPlayedAt: Long = 0L
+    val lastPlayedAt: Long = 0L,
+    val language: String? = null
 ) {
     companion object {
         fun fromTrack(track: Track, isDownloaded: Boolean = track.isDownloaded, localFilePath: String? = track.localFilePath): TrackEntity {
@@ -90,7 +92,8 @@ data class TrackEntity(
                 lyrics = track.lyrics,
                 isExplicit = track.isExplicit,
                 isDownloaded = isDownloaded,
-                localFilePath = localFilePath
+                localFilePath = localFilePath,
+                language = track.language
             )
         }
 
@@ -117,7 +120,8 @@ data class TrackEntity(
                 lyrics = entity.lyrics,
                 isExplicit = entity.isExplicit,
                 isDownloaded = entity.isDownloaded,
-                localFilePath = entity.localFilePath
+                localFilePath = entity.localFilePath,
+                language = entity.language
             )
         }
     }

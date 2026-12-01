@@ -47,7 +47,7 @@ object Constants {
 
     // Database
     const val DATABASE_NAME = "mymusicapp.db"
-    const val DATABASE_VERSION = 2
+    const val DATABASE_VERSION = 3
 
     // WorkManager
     const val DOWNLOAD_WORK_TAG = "download_track_work"

@@ -57,7 +57,14 @@ class PlayerViewModel(
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage
 
-    private var pendingPlayRequest: Triple<Track, List<Track>, Int>? = null
+    private var pendingPlayRequest: PendingPlayRequest? = null
+
+    private data class PendingPlayRequest(
+        val track: Track,
+        val queue: List<Track>,
+        val index: Int,
+        val searchContext: String?
+    )
 
     init {
         viewModelScope.launch {
@@ -99,9 +106,9 @@ class PlayerViewModel(
         _repeatMode.value = service.getRepeatMode()
         service.setVolume(_volume.value)
 
-        pendingPlayRequest?.let { (track, queue, index) ->
+        pendingPlayRequest?.let { req ->
             pendingPlayRequest = null
-            service.playTrack(track, queue, index)
+            service.playTrack(req.track, req.queue, req.index, req.searchContext)
         }
     }
 
@@ -169,12 +176,17 @@ class PlayerViewModel(
         playbackService?.clearQueue()
     }
 
-    fun playTrack(track: Track, queue: List<Track> = emptyList(), index: Int = 0) {
+    fun playTrack(
+        track: Track,
+        queue: List<Track> = emptyList(),
+        index: Int = 0,
+        searchContext: String? = null
+    ) {
         val service = playbackService
         if (service != null) {
-            service.playTrack(track, queue, index)
+            service.playTrack(track, queue, index, searchContext)
         } else {
-            pendingPlayRequest = Triple(track, queue, index)
+            pendingPlayRequest = PendingPlayRequest(track, queue, index, searchContext)
             _currentTrack.value = track
             _queue.value = if (queue.isNotEmpty()) queue else listOf(track)
             _currentQueueIndex.value = index

@@ -1,6 +1,8 @@
 package com.mymusicapp.data.api
 
 import android.text.Html
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.mymusicapp.data.model.Track
 import com.mymusicapp.data.model.TrackSource
@@ -9,7 +11,6 @@ import okhttp3.Request
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Base64
-import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
@@ -24,64 +25,107 @@ object JioSaavnHelper {
         return try {
             val encoded = URLEncoder.encode(query, "UTF-8")
             val url = "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=$encoded&n=$limit"
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-                .build()
-
-            val body = client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return emptyList()
-                response.body?.string() ?: return emptyList()
-            }
-
+            val body = fetchJson(url) ?: return emptyList()
             val root = JsonParser.parseString(body).asJsonObject
             val results = root.getAsJsonArray("results") ?: return emptyList()
-
-            results.mapNotNull { element ->
-                val obj = element.asJsonObject
-                val id = obj.get("id")?.asString ?: return@mapNotNull null
-                val rawTitle = obj.get("title")?.asString ?: return@mapNotNull null
-                val title = decodeHtmlEntities(rawTitle)
-
-                val moreInfo = obj.getAsJsonObject("more_info")
-                val encryptedUrl = moreInfo?.get("encrypted_media_url")?.asString
-                val is320 = moreInfo?.get("320kbps")?.asString == "true"
-                val decryptedUrl = encryptedUrl?.let { decryptMediaUrl(it, prefer320 = is320) }
-
-                val artistMap = moreInfo?.getAsJsonObject("artistMap")
-                val primaryArtists = artistMap?.getAsJsonArray("primary_artists")
-                    ?.mapNotNull { it.asJsonObject.get("name")?.asString }
-                    ?.joinToString(", ")
-                    ?.takeIf { it.isNotBlank() }
-                    ?: decodeHtmlEntities(obj.get("subtitle")?.asString.orEmpty().substringBefore(" - "))
-
-                val album = decodeHtmlEntities(moreInfo?.get("album")?.asString.orEmpty())
-                val durationSec = moreInfo?.get("duration")?.asString?.toLongOrNull() ?: 0L
-                val rawImage = obj.get("image")?.asString.orEmpty()
-                val highResImage = rawImage
-                    .replace("150x150", "500x500")
-                    .replace("50x50", "500x500")
-
-                val explicit = obj.get("explicit_content")?.asString == "1"
-
-                Track(
-                    id = "jiosaavn_$id",
-                    title = title,
-                    artist = primaryArtists.ifBlank { "JioSaavn" },
-                    album = album,
-                    artworkUrl = highResImage,
-                    duration = durationSec * 1000L,
-                    streamUrl = decryptedUrl,
-                    downloadUrl = decryptedUrl,
-                    source = TrackSource.JIOSAAVN,
-                    isExplicit = explicit,
-                    isPreviewOnly = false,
-                    streamQualityLabel = if (is320) "320kbps AAC" else "160kbps AAC"
-                )
-            }
+            results.mapNotNull { parseSongElement(it) }
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    /**
+     * Fetches JioSaavn's native song radio / similar track recommendations (`reco.getreco`)
+     * for a given JioSaavn song ID (which inherently matches language, genre, era, and mood).
+     */
+    fun getRecommendations(songId: String, language: String? = null, limit: Int = 15): List<Track> {
+        val rawId = songId.removePrefix("jiosaavn_").trim()
+        if (rawId.isBlank()) return emptyList()
+        return try {
+            val encodedId = URLEncoder.encode(rawId, "UTF-8")
+            val langParam = language?.trim()?.takeIf { it.isNotBlank() }?.let {
+                "&language=${URLEncoder.encode(it.lowercase(), "UTF-8")}"
+            }.orEmpty()
+            val url = "https://www.jiosaavn.com/api.php?__call=reco.getreco&_format=json&_marker=0&api_version=4&ctx=web6dot0&pid=$encodedId$langParam"
+            val body = fetchJson(url) ?: return emptyList()
+            val parsed = JsonParser.parseString(body)
+            val elements = when {
+                parsed.isJsonArray -> parsed.asJsonArray
+                parsed.isJsonObject -> parsed.asJsonObject.getAsJsonArray("results")
+                else -> null
+            } ?: return emptyList()
+            elements.mapNotNull { parseSongElement(it) }.take(limit)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun fetchJson(url: String): String? {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+            .build()
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) null else response.body?.string()
+        }
+    }
+
+    private fun parseSongElement(element: JsonElement): Track? {
+        if (!element.isJsonObject) return null
+        val obj: JsonObject = element.asJsonObject
+        val id = obj.get("id")?.asString ?: return null
+        val rawTitle = obj.get("title")?.asString
+            ?: obj.get("song")?.asString
+            ?: return null
+        val title = decodeHtmlEntities(rawTitle)
+
+        val moreInfo = obj.getAsJsonObject("more_info")
+        val encryptedUrl = moreInfo?.get("encrypted_media_url")?.asString
+            ?: obj.get("encrypted_media_url")?.asString
+        val is320 = (moreInfo?.get("320kbps")?.asString ?: obj.get("320kbps")?.asString) == "true"
+        val decryptedUrl = encryptedUrl?.let { decryptMediaUrl(it, prefer320 = is320) }
+
+        val artistMap = moreInfo?.getAsJsonObject("artistMap")
+        val primaryArtists = artistMap?.getAsJsonArray("primary_artists")
+            ?.mapNotNull { it.asJsonObject.get("name")?.asString }
+            ?.joinToString(", ")
+            ?.takeIf { it.isNotBlank() }
+            ?: decodeHtmlEntities(obj.get("subtitle")?.asString.orEmpty().substringBefore(" - "))
+
+        val album = decodeHtmlEntities(moreInfo?.get("album")?.asString.orEmpty())
+        val durationSec = (moreInfo?.get("duration")?.asString ?: obj.get("duration")?.asString)?.toLongOrNull() ?: 0L
+        val rawImage = obj.get("image")?.asString.orEmpty()
+        val highResImage = rawImage
+            .replace("150x150", "500x500")
+            .replace("50x50", "500x500")
+
+        val explicit = obj.get("explicit_content")?.asString == "1"
+        val language = (obj.get("language")?.asString ?: moreInfo?.get("language")?.asString)
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.isNotBlank() }
+        val genre = (obj.get("genre")?.asString ?: moreInfo?.get("genre")?.asString)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+        val year = (moreInfo?.get("year")?.asString ?: obj.get("year")?.asString)?.takeIf { it.isNotBlank() }
+
+        return Track(
+            id = "jiosaavn_$id",
+            title = title,
+            artist = primaryArtists.ifBlank { "JioSaavn" },
+            album = album,
+            artworkUrl = highResImage,
+            duration = durationSec * 1000L,
+            streamUrl = decryptedUrl,
+            downloadUrl = decryptedUrl,
+            source = TrackSource.JIOSAAVN,
+            genre = genre,
+            releaseDate = year,
+            isExplicit = explicit,
+            isPreviewOnly = false,
+            streamQualityLabel = if (is320) "320kbps AAC" else "160kbps AAC",
+            language = language
+        )
     }
 
     fun decryptMediaUrl(encryptedUrl: String, prefer320: Boolean = true): String? {

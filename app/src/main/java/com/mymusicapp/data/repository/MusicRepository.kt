@@ -93,7 +93,11 @@ interface MusicRepository {
     suspend fun getTrendingTracks(limit: Int = 25): Result<List<Track>>
     suspend fun getSpotifyTopCharts(limit: Int = 25): Result<List<Track>>
     suspend fun getYouTubeTrending(limit: Int = 15): Result<List<Track>>
-    suspend fun getRelatedTracks(track: Track, limit: Int = 12): List<Track>
+    suspend fun getRelatedTracks(
+        track: Track,
+        limit: Int = 12,
+        searchContext: String? = null
+    ): List<Track>
     suspend fun getTrackById(id: String, source: TrackSource): Result<Track?>
 
     // Streaming
@@ -315,48 +319,132 @@ class MusicRepositoryImpl(
         }
     }
 
-    override suspend fun getRelatedTracks(track: Track, limit: Int): List<Track> = withContext(Dispatchers.IO) {
+    override suspend fun getRelatedTracks(
+        track: Track,
+        limit: Int,
+        searchContext: String?
+    ): List<Track> = withContext(Dispatchers.IO) {
         try {
-            val currentKey = "${normalizeForMatch(track.title)}|${normalizeForMatch(track.artist)}"
-            val primaryArtist = track.artist.substringBefore(",").substringBefore("&").trim()
-            val queries = buildList {
-                if (primaryArtist.isNotBlank() && !primaryArtist.equals("YouTube Music", ignoreCase = true)) {
-                    add("$primaryArtist hits")
+            val cleanTitle = cleanTrackTitle(track.title)
+            val primaryArtist = extractPrimaryArtist(track.artist)
+
+            var seedSaavnId: String? = if (track.source == TrackSource.JIOSAAVN) {
+                track.id.removePrefix("jiosaavn_").takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            var seedLanguage = inferTrackLanguage(track, searchContext)
+            var seedGenre = track.genre?.trim()?.takeIf { it.isNotBlank() }
+
+            // Enrich metadata from JioSaavn when track lacks a JioSaavn ID or explicit language
+            if (seedSaavnId == null || seedLanguage == null) {
+                val lookupQuery = listOf(cleanTitle, primaryArtist)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                if (lookupQuery.isNotBlank()) {
+                    val saavnMatches = JioSaavnHelper.searchSongs(lookupQuery, 5)
+                    val matched = findBestTrackMatch(track.title, track.artist, saavnMatches)
+                    if (matched != null) {
+                        seedSaavnId = seedSaavnId ?: matched.id.removePrefix("jiosaavn_").takeIf { it.isNotBlank() }
+                        seedLanguage = seedLanguage ?: matched.language
+                        seedGenre = seedGenre ?: matched.genre
+                    }
                 }
-                if (!track.genre.isNullOrBlank()) {
-                    add("${track.genre} hits")
-                }
-                add("top hits")
             }
 
-            val candidates = mutableListOf<Track>()
+            val ytVideoId = when (track.source) {
+                TrackSource.YOUTUBE -> track.id.removePrefix("youtube_")
+                TrackSource.PIPED -> track.id.removePrefix("piped_")
+                TrackSource.INVIDIOUS -> track.id.removePrefix("invidious_")
+                else -> null
+            }?.takeIf { it.isNotBlank() }
+
+            val cleanSearch = searchContext?.trim()?.takeIf {
+                it.isNotBlank() &&
+                    !SpotifyEmbedHelper.isSpotifyUrl(it) &&
+                    !isTitleMatchQuery(it, track.title)
+            }
+
+            // Build targeted queries tailored to search intent + language + genre + artist
+            val contextualQueries = buildList {
+                if (cleanSearch != null) {
+                    val langAlreadyInSearch = seedLanguage != null &&
+                        cleanSearch.contains(seedLanguage, ignoreCase = true)
+                    add(if (seedLanguage != null && !langAlreadyInSearch) "$cleanSearch $seedLanguage" else cleanSearch)
+                }
+                if (primaryArtist.isNotBlank() &&
+                    !primaryArtist.equals("YouTube Music", ignoreCase = true) &&
+                    !primaryArtist.equals("Spotify", ignoreCase = true) &&
+                    !primaryArtist.equals("SoundCloud", ignoreCase = true) &&
+                    !primaryArtist.equals("Various Artists", ignoreCase = true)
+                ) {
+                    val artistQuery = if (seedLanguage != null && !primaryArtist.contains(seedLanguage, ignoreCase = true)) {
+                        "$primaryArtist $seedLanguage songs"
+                    } else {
+                        "$primaryArtist songs"
+                    }
+                    add(artistQuery)
+                }
+                when {
+                    seedLanguage != null && seedGenre != null -> add("$seedLanguage $seedGenre songs")
+                    seedLanguage != null -> add("$seedLanguage top hits")
+                    seedGenre != null -> add("$seedGenre top hits")
+                }
+                if (isEmpty()) {
+                    add("$cleanTitle similar songs")
+                }
+            }.distinct().take(3)
+
+            val scoredInputs = mutableListOf<Pair<Track, Boolean>>()
             coroutineScope {
-                val jobs = queries.take(2).map { q ->
-                    async { JioSaavnHelper.searchSongs(q, 10) }
+                val saavnRecoJob = async {
+                    if (seedSaavnId != null) {
+                        JioSaavnHelper.getRecommendations(seedSaavnId, seedLanguage, 16)
+                            .map { it to true }
+                    } else {
+                        emptyList()
+                    }
+                }
+                val ytRelatedJob = async {
+                    if (ytVideoId != null) {
+                        YouTubeExtractorHelper.getRelatedTracks(ytVideoId, 12)
+                            .map { it to true }
+                    } else {
+                        emptyList()
+                    }
+                }
+                val saavnSearchJobs = contextualQueries.map { q ->
+                    async { JioSaavnHelper.searchSongs(q, 10).map { it to false } }
                 }
                 val deezerJob = async {
-                    if (primaryArtist.isNotBlank()) searchDeezer(primaryArtist, 8) else emptyList()
+                    val dzQuery = cleanSearch ?: primaryArtist.takeIf { it.isNotBlank() } ?: seedGenre
+                    if (!dzQuery.isNullOrBlank()) searchDeezer(dzQuery, 8).map { it to false } else emptyList()
                 }
-                jobs.forEach { candidates.addAll(it.await()) }
-                candidates.addAll(deezerJob.await())
+
+                scoredInputs.addAll(saavnRecoJob.await())
+                scoredInputs.addAll(ytRelatedJob.await())
+                saavnSearchJobs.forEach { scoredInputs.addAll(it.await()) }
+                scoredInputs.addAll(deezerJob.await())
             }
 
-            if (candidates.isEmpty()) {
-                candidates.addAll(YouTubeExtractorHelper.searchYouTubeMusic(primaryArtist.ifBlank { "top songs" }, 10))
+            if (scoredInputs.isEmpty()) {
+                val ytQuery = contextualQueries.firstOrNull() ?: "$primaryArtist $seedLanguage songs".trim()
+                scoredInputs.addAll(
+                    YouTubeExtractorHelper.searchYouTubeMusic(ytQuery.ifBlank { "top songs" }, 10).map { it to false }
+                )
             }
 
-            val filtered = candidates
-                .filter { candidate ->
-                    val key = "${normalizeForMatch(candidate.title)}|${normalizeForMatch(candidate.artist)}"
-                    candidate.title.isNotBlank() &&
-                        key != currentKey &&
-                        normalizeForMatch(candidate.title) != normalizeForMatch(track.title)
-                }
-                .distinctBy { "${normalizeForMatch(it.title)}|${normalizeForMatch(it.artist)}" }
-                .take(limit)
+            val ranked = rankRelatedCandidates(
+                seedTrack = track,
+                seedLanguage = seedLanguage,
+                seedGenre = seedGenre,
+                searchContext = cleanSearch,
+                scoredInputs = scoredInputs,
+                limit = limit
+            )
 
             // Pre-cache JioSaavn URLs we already fetched so next songs play instantly
-            filtered.forEach { related ->
+            ranked.forEach { related ->
                 if (related.source == TrackSource.JIOSAAVN && !related.streamUrl.isNullOrBlank()) {
                     streamCache[related.id] = CachedStream(
                         ResolvedStream(
@@ -369,7 +457,7 @@ class MusicRepositoryImpl(
                 }
             }
 
-            filtered
+            ranked
         } catch (_: Exception) {
             emptyList()
         }
@@ -1141,6 +1229,249 @@ fun findBestTrackMatch(targetTitle: String, targetArtist: String, candidates: Li
         .filter { it.second >= 0.45 }
         .maxByOrNull { it.second }
         ?.first
+}
+
+private val LANGUAGE_KEYWORDS = mapOf(
+    "hindi" to "hindi",
+    "bollywood" to "hindi",
+    "punjabi" to "punjabi",
+    "pollywood" to "punjabi",
+    "tamil" to "tamil",
+    "kollywood" to "tamil",
+    "telugu" to "telugu",
+    "tollywood" to "telugu",
+    "malayalam" to "malayalam",
+    "mollywood" to "malayalam",
+    "kannada" to "kannada",
+    "sandalwood" to "kannada",
+    "marathi" to "marathi",
+    "bengali" to "bengali",
+    "bangla" to "bengali",
+    "gujarati" to "gujarati",
+    "bhojpuri" to "bhojpuri",
+    "haryanvi" to "haryanvi",
+    "rajasthani" to "rajasthani",
+    "urdu" to "urdu",
+    "english" to "english",
+    "kpop" to "korean",
+    "k-pop" to "korean",
+    "korean" to "korean",
+    "jpop" to "japanese",
+    "j-pop" to "japanese",
+    "japanese" to "japanese",
+    "spanish" to "spanish",
+    "latin" to "spanish"
+)
+
+private val VARIANT_SUFFIX_WORDS = setOf(
+    "remix", "lofi", "lo", "fi", "slowed", "reverb", "unplugged", "acoustic",
+    "cover", "instrumental", "karaoke", "live", "version", "edit", "mashup"
+)
+
+fun extractPrimaryArtist(artist: String): String {
+    return artist
+        .substringBefore(",")
+        .substringBefore("&")
+        .substringBefore(" feat")
+        .substringBefore(" ft.")
+        .substringBefore(" x ")
+        .trim()
+}
+
+fun isTitleMatchQuery(query: String, songTitle: String): Boolean {
+    val qNorm = normalizeForMatch(query)
+    val tNorm = normalizeForMatch(songTitle)
+    if (qNorm.isBlank() || tNorm.isBlank()) return false
+    if (qNorm == tNorm) return true
+    val qTokens = qNorm.split(" ").filter { it.length > 1 }.toSet()
+    val tTokens = tNorm.split(" ").filter { it.length > 1 }.toSet()
+    if (qTokens.isEmpty() || tTokens.isEmpty()) return false
+    val qInT = qTokens.count { it in tTokens }.toDouble() / qTokens.size
+    val tInQ = tTokens.count { it in qTokens }.toDouble() / tTokens.size
+    return qInT >= 0.7 && tInQ >= 0.6
+}
+
+private fun isSameSongOrVariant(seedTitle: String, candidateTitle: String): Boolean {
+    val seedNorm = normalizeForMatch(seedTitle)
+    val candNorm = normalizeForMatch(candidateTitle)
+    if (seedNorm.isBlank() || candNorm.isBlank()) return false
+    if (seedNorm == candNorm) return true
+    if (candNorm.startsWith("$seedNorm ")) {
+        val remainder = candNorm.removePrefix(seedNorm).trim().split(" ").filter { it.isNotBlank() }
+        if (remainder.isNotEmpty() && remainder.all { it in VARIANT_SUFFIX_WORDS }) {
+            return true
+        }
+    }
+    return false
+}
+
+fun inferTrackLanguage(track: Track, searchContext: String? = null): String? {
+    track.language?.trim()?.lowercase()?.takeIf { it.isNotBlank() }?.let { return it }
+
+    val textCorpus = listOfNotNull(
+        track.genre,
+        track.album,
+        track.title,
+        searchContext
+    ).joinToString(" ")
+
+    for (ch in textCorpus) {
+        when (ch) {
+            in '\u0900'..'\u097F' -> return "hindi"
+            in '\u0A00'..'\u0A7F' -> return "punjabi"
+            in '\u0B80'..'\u0BFF' -> return "tamil"
+            in '\u0C00'..'\u0C7F' -> return "telugu"
+            in '\u0D00'..'\u0D7F' -> return "malayalam"
+            in '\u0C80'..'\u0CFF' -> return "kannada"
+            in '\u0980'..'\u09FF' -> return "bengali"
+            in '\uAC00'..'\uD7AF' -> return "korean"
+            in '\u3040'..'\u30FF' -> return "japanese"
+        }
+    }
+
+    val tokens = textCorpus.lowercase()
+        .replace(NON_ALNUM_REGEX, " ")
+        .split(" ")
+        .filter { it.isNotBlank() }
+    for (token in tokens) {
+        LANGUAGE_KEYWORDS[token]?.let { return it }
+    }
+    return null
+}
+
+/**
+ * Builds the Up Next queue when a user taps a search result:
+ * - Single-song title searches keep at most 2 strong same-artist/same-language matches from the
+ *   search results so MediaPlaybackService immediately pulls native same-language/genre recommendations.
+ * - Broad / artist / genre / language searches keep matching search results in playback order while
+ *   filtering out duplicates and conflicting languages.
+ */
+fun buildSearchPlaybackQueue(
+    clickedTrack: Track,
+    clickedIndex: Int,
+    searchResults: List<Track>,
+    searchQuery: String
+): List<Track> {
+    if (searchResults.isEmpty()) return listOf(clickedTrack)
+
+    val seedLang = inferTrackLanguage(clickedTrack, searchQuery)
+    val seedArtist = normalizeForMatch(extractPrimaryArtist(clickedTrack.artist))
+    val afterAndBefore = if (clickedIndex in searchResults.indices) {
+        searchResults.drop(clickedIndex + 1) + searchResults.take(clickedIndex)
+    } else {
+        searchResults
+    }
+
+    val seenTitles = mutableSetOf(normalizeForMatch(clickedTrack.title))
+    val candidates = afterAndBefore.filter { cand ->
+        val normTitle = normalizeForMatch(cand.title)
+        if (normTitle.isBlank() || normTitle in seenTitles || isSameSongOrVariant(clickedTrack.title, cand.title)) {
+            false
+        } else {
+            seenTitles.add(normTitle)
+            true
+        }
+    }
+
+    val languageAligned = if (seedLang != null) {
+        val nonConflicting = candidates.filter { cand ->
+            val candLang = inferTrackLanguage(cand)
+            candLang == null || candLang.equals(seedLang, ignoreCase = true)
+        }
+        nonConflicting.ifEmpty { candidates }
+    } else {
+        candidates
+    }
+
+    val isSingleSong = isTitleMatchQuery(searchQuery, clickedTrack.title)
+    val prioritized = languageAligned.sortedByDescending { cand ->
+        var boost = 0
+        val candLang = inferTrackLanguage(cand)
+        if (seedLang != null && candLang?.equals(seedLang, ignoreCase = true) == true) boost += 30
+        val candArtist = normalizeForMatch(extractPrimaryArtist(cand.artist))
+        if (seedArtist.isNotBlank() && candArtist.isNotBlank() && candArtist == seedArtist) boost += 25
+        if (!clickedTrack.genre.isNullOrBlank() && cand.genre?.equals(clickedTrack.genre, ignoreCase = true) == true) boost += 20
+        boost
+    }
+
+    val tail = if (isSingleSong) {
+        prioritized.filter { cand ->
+            val candArtist = normalizeForMatch(extractPrimaryArtist(cand.artist))
+            val sameArtist = seedArtist.isNotBlank() && candArtist == seedArtist
+            val candLang = inferTrackLanguage(cand)
+            val sameLang = seedLang != null && candLang?.equals(seedLang, ignoreCase = true) == true
+            sameArtist || sameLang
+        }.take(2)
+    } else {
+        prioritized.take(10)
+    }
+
+    return listOf(clickedTrack) + tail
+}
+
+fun rankRelatedCandidates(
+    seedTrack: Track,
+    seedLanguage: String?,
+    seedGenre: String?,
+    searchContext: String?,
+    scoredInputs: List<Pair<Track, Boolean>>,
+    limit: Int
+): List<Track> {
+    val seedNormArtist = normalizeForMatch(extractPrimaryArtist(seedTrack.artist))
+    val seedGenreLower = seedGenre?.trim()?.lowercase().orEmpty()
+    val contextTokens = searchContext
+        ?.let { normalizeForMatch(it).split(" ").filter { tok -> tok.length > 2 }.toSet() }
+        .orEmpty()
+
+    val evaluated = scoredInputs
+        .filter { (cand, _) ->
+            cand.title.isNotBlank() &&
+                cand.id != seedTrack.id &&
+                !isSameSongOrVariant(seedTrack.title, cand.title)
+        }
+        .map { (cand, isNativeReco) ->
+            var score = if (isNativeReco) 50 else 0
+            val candLang = inferTrackLanguage(cand)
+
+            val langConflict = seedLanguage != null &&
+                candLang != null &&
+                !candLang.equals(seedLanguage, ignoreCase = true)
+
+            if (seedLanguage != null && candLang != null) {
+                score += if (langConflict) -80 else 35
+            }
+
+            val candGenreLower = cand.genre?.trim()?.lowercase().orEmpty()
+            if (seedGenreLower.isNotBlank() && candGenreLower.isNotBlank()) {
+                if (candGenreLower.contains(seedGenreLower) || seedGenreLower.contains(candGenreLower)) {
+                    score += 25
+                }
+            }
+
+            val candArtist = normalizeForMatch(extractPrimaryArtist(cand.artist))
+            if (seedNormArtist.isNotBlank() && candArtist.isNotBlank() &&
+                (candArtist == seedNormArtist || candArtist.contains(seedNormArtist) || seedNormArtist.contains(candArtist))
+            ) {
+                score += 20
+            }
+
+            if (contextTokens.isNotEmpty()) {
+                val candBlob = normalizeForMatch("${cand.title} ${cand.artist} ${cand.album} ${cand.genre.orEmpty()} ${cand.language.orEmpty()}")
+                val matches = contextTokens.count { candBlob.contains(it) }
+                score += (matches.coerceAtMost(3) * 10)
+            }
+
+            Triple(cand, score, langConflict)
+        }
+
+    val compatible = evaluated.filter { !it.third }
+    val pool = compatible.ifEmpty { evaluated }
+
+    return pool
+        .sortedByDescending { it.second }
+        .map { it.first }
+        .distinctBy { normalizeForMatch(it.title) }
+        .take(limit)
 }
 
 private val LRC_LINE_REGEX = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]\s*(.*)""")

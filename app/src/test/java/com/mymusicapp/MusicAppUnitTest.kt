@@ -8,9 +8,12 @@ import com.mymusicapp.data.model.Track
 import com.mymusicapp.data.model.TrackEntity
 import com.mymusicapp.data.model.TrackSource
 import com.mymusicapp.data.repository.Result
+import com.mymusicapp.data.repository.buildSearchPlaybackQueue
 import com.mymusicapp.data.repository.cleanTrackTitle
 import com.mymusicapp.data.repository.findBestTrackMatch
+import com.mymusicapp.data.repository.inferTrackLanguage
 import com.mymusicapp.data.repository.parseLrcLyrics
+import com.mymusicapp.data.repository.rankRelatedCandidates
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -162,5 +165,65 @@ class MusicAppUnitTest {
     fun youtubeVideoIdExtractor_handlesStandardAndShortUrls() {
         assertEquals("4NRXx6U8ABQ", YouTubeExtractorHelper.extractVideoId("https://www.youtube.com/watch?v=4NRXx6U8ABQ&list=PL123"))
         assertEquals("4NRXx6U8ABQ", YouTubeExtractorHelper.extractVideoId("https://youtu.be/4NRXx6U8ABQ?si=abc"))
+    }
+
+    @Test
+    fun inferTrackLanguage_detectsExplicitKeywordAndScript() {
+        val hindiTrack = Track("1", "Kesariya", "Arijit Singh", "Brahmastra", "", 200_000L, language = "hindi")
+        assertEquals("hindi", inferTrackLanguage(hindiTrack))
+
+        val tamilFromQuery = Track("2", "Why This Kolaveri", "Dhanush", "3", "", 200_000L)
+        assertEquals("tamil", inferTrackLanguage(tamilFromQuery, "tamil love hits"))
+
+        val devanagariTrack = Track("3", "केसरिया", "Arijit Singh", "Album", "", 200_000L)
+        assertEquals("hindi", inferTrackLanguage(devanagariTrack))
+    }
+
+    @Test
+    fun buildSearchPlaybackQueue_handlesSingleSongVsBroadSearch() {
+        val clicked = Track("js_1", "Kesariya", "Arijit Singh", "Brahmastra", "", 240_000L, language = "hindi")
+        val lofiVariant = Track("yt_1", "Kesariya (Lofi Remix)", "DJ", "", "", 200_000L, language = "hindi")
+        val unrelatedEnglish = Track("it_1", "Kesariya Breeze", "Other Artist", "", "", 200_000L, language = "english")
+        val sameArtistHindi = Track("js_2", "Apna Bana Le", "Arijit Singh", "Bhediya", "", 220_000L, language = "hindi")
+        val otherHindi = Track("js_3", "Raataan Lambiyan", "Jubin Nautiyal", "Shershaah", "", 210_000L, language = "hindi")
+
+        val singleSongQueue = buildSearchPlaybackQueue(
+            clickedTrack = clicked,
+            clickedIndex = 0,
+            searchResults = listOf(clicked, lofiVariant, unrelatedEnglish, sameArtistHindi, otherHindi),
+            searchQuery = "Kesariya"
+        )
+        assertEquals(listOf("js_1", "js_2", "js_3"), singleSongQueue.map { it.id })
+
+        val broadQueue = buildSearchPlaybackQueue(
+            clickedTrack = clicked,
+            clickedIndex = 0,
+            searchResults = listOf(clicked, unrelatedEnglish, otherHindi, sameArtistHindi),
+            searchQuery = "hindi romantic hits"
+        )
+        // Keeps same-language matches and drops conflicting language when available
+        assertFalse(broadQueue.any { it.id == "it_1" })
+        assertEquals("js_1", broadQueue.first().id)
+        assertEquals("js_2", broadQueue[1].id)
+    }
+
+    @Test
+    fun rankRelatedCandidates_prefersSameLanguageGenreAndNativeRecommendations() {
+        val seed = Track("js_seed", "Pasoori", "Ali Sethi", "Coke Studio", "", 220_000L, genre = "Pop", language = "punjabi")
+        val wrongLang = Track("js_en", "Pop Hit", "Justin", "", "", 200_000L, genre = "Pop", language = "english")
+        val sameLangNative = Track("js_pa", "Kana Yaari", "Kaifi Khalil", "", "", 210_000L, genre = "Pop", language = "punjabi")
+        val sameArtist = Track("js_as", "Chan Kithan", "Ali Sethi", "", "", 210_000L, language = "punjabi")
+
+        val ranked = rankRelatedCandidates(
+            seedTrack = seed,
+            seedLanguage = "punjabi",
+            seedGenre = "Pop",
+            searchContext = "coke studio punjabi",
+            scoredInputs = listOf(wrongLang to false, sameArtist to false, sameLangNative to true),
+            limit = 5
+        )
+        assertEquals("js_pa", ranked.first().id)
+        assertTrue(ranked.any { it.id == "js_as" })
+        assertEquals(2, ranked.size)
     }
 }

@@ -18,7 +18,7 @@ import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQu
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.io.IOException
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 
 class OkHttpNewPipeDownloader(
     private val client: OkHttpClient = ApiModule.sharedOkHttpClient
@@ -78,6 +78,7 @@ object YouTubeExtractorHelper {
 
     @Volatile
     private var initialized = false
+    private val relatedTracksCache = ConcurrentHashMap<String, List<Track>>()
 
     fun ensureInitialized() {
         if (!initialized) {
@@ -111,22 +112,61 @@ object YouTubeExtractorHelper {
             .filterIsInstance<StreamInfoItem>()
             .filter { !it.isShortFormContent && it.duration > 35 }
             .take(limit)
-            .mapNotNull { item ->
-                val videoId = extractVideoId(item.url)
-                if (videoId.isBlank()) return@mapNotNull null
-                val thumbnail = item.thumbnails.maxByOrNull { it.width * it.height }?.url
-                    ?: "https://img.youtube.com/vi/$videoId/hqdefault.jpg"
-                Track(
-                    id = "youtube_$videoId",
-                    title = item.name.orEmpty(),
-                    artist = item.uploaderName.orEmpty().ifBlank { "YouTube Music" },
-                    album = "YouTube Music",
-                    artworkUrl = thumbnail,
-                    duration = (item.duration.coerceAtLeast(0L)) * 1000L,
-                    source = TrackSource.YOUTUBE,
-                    streamQualityLabel = "YouTube Audio"
-                )
+            .mapNotNull { mapStreamInfoItem(it) }
+    }
+
+    private fun mapStreamInfoItem(item: StreamInfoItem, category: String? = null): Track? {
+        val videoId = extractVideoId(item.url)
+        if (videoId.isBlank()) return null
+        val thumbnail = item.thumbnails.maxByOrNull { it.width * it.height }?.url
+            ?: "https://img.youtube.com/vi/$videoId/hqdefault.jpg"
+        return Track(
+            id = "youtube_$videoId",
+            title = item.name.orEmpty(),
+            artist = item.uploaderName.orEmpty().ifBlank { "YouTube Music" },
+            album = "YouTube Music",
+            artworkUrl = thumbnail,
+            duration = (item.duration.coerceAtLeast(0L)) * 1000L,
+            source = TrackSource.YOUTUBE,
+            genre = category?.takeIf { it.isNotBlank() && !it.equals("Music", ignoreCase = true) },
+            streamQualityLabel = "YouTube Audio"
+        )
+    }
+
+    private fun extractRelatedFromStreamInfo(streamInfo: StreamInfo, limit: Int): List<Track> {
+        val category = streamInfo.category?.trim()
+        return streamInfo.relatedItems
+            .orEmpty()
+            .filterIsInstance<StreamInfoItem>()
+            .filter { !it.isShortFormContent && it.duration in 60L..720L }
+            .mapNotNull { mapStreamInfoItem(it, category) }
+            .take(limit)
+    }
+
+    fun getRelatedTracks(videoIdOrUrl: String, limit: Int = 12): List<Track> {
+        ensureInitialized()
+        val videoId = if (videoIdOrUrl.startsWith("http")) extractVideoId(videoIdOrUrl) else videoIdOrUrl
+        if (videoId.isBlank()) return emptyList()
+
+        relatedTracksCache[videoId]?.let { cached ->
+            if (cached.isNotEmpty()) return cached.take(limit)
+        }
+
+        val url = if (videoIdOrUrl.startsWith("http")) {
+            videoIdOrUrl
+        } else {
+            "https://www.youtube.com/watch?v=$videoId"
+        }
+        return try {
+            val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, url)
+            val related = extractRelatedFromStreamInfo(streamInfo, 15)
+            if (related.isNotEmpty()) {
+                relatedTracksCache[videoId] = related
             }
+            related.take(limit)
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     fun searchSoundCloud(query: String, limit: Int = 10): List<Track> {
@@ -160,6 +200,7 @@ object YouTubeExtractorHelper {
 
     fun extractYouTubeAudioUrl(videoIdOrUrl: String): String? {
         ensureInitialized()
+        val videoId = if (videoIdOrUrl.startsWith("http")) extractVideoId(videoIdOrUrl) else videoIdOrUrl
         val url = if (videoIdOrUrl.startsWith("http")) {
             videoIdOrUrl
         } else {
@@ -167,6 +208,13 @@ object YouTubeExtractorHelper {
         }
         return try {
             val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, url)
+            // Cache related streams from the same StreamInfo fetch for instant Up Next
+            if (videoId.isNotBlank()) {
+                val related = extractRelatedFromStreamInfo(streamInfo, 15)
+                if (related.isNotEmpty()) {
+                    relatedTracksCache[videoId] = related
+                }
+            }
             val audioStreams = streamInfo.audioStreams
                 .filter { it.isUrl && !it.content.isNullOrBlank() }
 
