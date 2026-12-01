@@ -4,10 +4,14 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Nothing matte obsidian canvas -->
     <path
-        android:fillColor="#FA243C"
+        android:fillColor="#0B0B0E"
         android:pathData="M0,0h108v108H0z" />
+    <!-- Subtle outer Nothing ring -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,27c-14.91,0 -27,12.09 -27,27s12.09,27,27,27s27,-12.09,27,-27S68.91,27,54,27zM54,67.5c-7.46,0 -13.5,-6.04 -13.5,-13.5s6.04,-13.5,13.5,-13.5s13.5,6.04,13.5,13.5S61.46,67.5,54,67.5z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#222228"
+        android:strokeWidth="1.5"
+        android:pathData="M54,14a40,40 0,1 1,0 80a40,40 0,1 1,0 -80z" />
 </vector>

@@ -14,11 +14,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
@@ -26,9 +33,6 @@ import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -36,9 +40,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -48,6 +57,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.mymusicapp.MyMusicApplication
+import com.mymusicapp.ui.components.AppearanceSettingsSheet
+import com.mymusicapp.ui.components.GlassSurface
 import com.mymusicapp.ui.player.MediaPlaybackService
 import com.mymusicapp.ui.player.PlayerViewModel
 import com.mymusicapp.ui.player.PlayerViewModelFactory
@@ -56,7 +67,8 @@ import com.mymusicapp.ui.theme.MyMusicAppTheme
 class MainActivity : ComponentActivity() {
 
     private val mainViewModel: MainViewModel by viewModels {
-        MainViewModelFactory((application as MyMusicApplication).getRepository())
+        val app = application as MyMusicApplication
+        MainViewModelFactory(app, app.getRepository())
     }
 
     private val playerViewModel: PlayerViewModel by viewModels {
@@ -138,7 +150,10 @@ fun AppRoot(
     val currentPosition by playerViewModel.currentPosition.collectAsStateWithLifecycle()
     val totalDuration by playerViewModel.totalDuration.collectAsStateWithLifecycle()
     val errorMessage by playerViewModel.errorMessage.collectAsStateWithLifecycle()
+    val glassEffectEnabled by mainViewModel.glassEffectEnabled.collectAsStateWithLifecycle()
+    val ambientModeEnabled by mainViewModel.ambientModeEnabled.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var showAppearanceSheet by remember { mutableStateOf(false) }
 
     val miniProgress = if (totalDuration > 0) {
         (currentPosition.toFloat() / totalDuration.toFloat()).coerceIn(0f, 1f)
@@ -165,13 +180,14 @@ fun AppRoot(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             if (!isPlayerOpen) {
-                Column {
+                Column(modifier = Modifier.navigationBarsPadding()) {
                     currentTrack?.let { track ->
                         MiniPlayer(
                             track = track,
                             isPlaying = playbackState == MediaPlaybackService.PlaybackState.PLAYING,
                             isBuffering = playbackState == MediaPlaybackService.PlaybackState.BUFFERING,
                             progress = miniProgress,
+                            glassEnabled = glassEffectEnabled,
                             onPlayPauseClick = { playerViewModel.playPause() },
                             onNextClick = { playerViewModel.playNext() },
                             onExpandClick = { navController.navigate("player") }
@@ -180,6 +196,7 @@ fun AppRoot(
 
                     BottomNavigationBar(
                         currentRoute = currentRoute,
+                        glassEnabled = glassEffectEnabled,
                         onTabClick = { route -> navigateToTab(route) }
                     )
                 }
@@ -199,6 +216,8 @@ fun AppRoot(
                     ListenNowScreen(
                         viewModel = mainViewModel,
                         playerViewModel = playerViewModel,
+                        glassEnabled = glassEffectEnabled,
+                        onAppearanceClick = { showAppearanceSheet = true },
                         onMoodClick = { query ->
                             mainViewModel.search(query)
                             navigateToTab("search")
@@ -210,6 +229,8 @@ fun AppRoot(
                     BrowseScreen(
                         viewModel = mainViewModel,
                         playerViewModel = playerViewModel,
+                        glassEnabled = glassEffectEnabled,
+                        onAppearanceClick = { showAppearanceSheet = true },
                         onCategorySelected = { query ->
                             mainViewModel.search(query)
                             navigateToTab("search")
@@ -219,23 +240,41 @@ fun AppRoot(
                 composable("search") {
                     SearchScreen(
                         viewModel = mainViewModel,
-                        playerViewModel = playerViewModel
+                        playerViewModel = playerViewModel,
+                        glassEnabled = glassEffectEnabled,
+                        onAppearanceClick = { showAppearanceSheet = true }
                     )
                 }
                 composable("library") {
                     LibraryScreen(
                         viewModel = mainViewModel,
-                        playerViewModel = playerViewModel
+                        playerViewModel = playerViewModel,
+                        glassEnabled = glassEffectEnabled,
+                        onAppearanceClick = { showAppearanceSheet = true }
                     )
                 }
                 composable("player") {
                     PlayerScreen(
                         playerViewModel = playerViewModel,
+                        glassEffectEnabled = glassEffectEnabled,
+                        ambientModeEnabled = ambientModeEnabled,
+                        onToggleGlassEffect = { mainViewModel.setGlassEffectEnabled(it) },
+                        onToggleAmbientMode = { mainViewModel.setAmbientModeEnabled(it) },
                         onCloseClick = { navController.popBackStack() }
                     )
                 }
             }
         }
+    }
+
+    if (showAppearanceSheet) {
+        AppearanceSettingsSheet(
+            glassEffectEnabled = glassEffectEnabled,
+            ambientModeEnabled = ambientModeEnabled,
+            onToggleGlassEffect = { mainViewModel.setGlassEffectEnabled(it) },
+            onToggleAmbientMode = { mainViewModel.setAmbientModeEnabled(it) },
+            onDismiss = { showAppearanceSheet = false }
+        )
     }
 }
 
@@ -248,44 +287,62 @@ private data class BottomNavItem(
 @Composable
 fun BottomNavigationBar(
     currentRoute: String,
+    glassEnabled: Boolean,
     onTabClick: (String) -> Unit
 ) {
     val tabs = listOf(
-        BottomNavItem("listen_now", "Listen Now", Icons.Filled.Home),
+        BottomNavItem("listen_now", "Home", Icons.Filled.Home),
         BottomNavItem("browse", "Browse", Icons.Filled.Explore),
         BottomNavItem("search", "Search", Icons.Filled.Search),
         BottomNavItem("library", "Library", Icons.Filled.LibraryMusic)
     )
 
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    GlassSurface(
+        glassEnabled = glassEnabled,
+        shape = RoundedCornerShape(24.dp),
+        solidColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        tabs.forEach { tab ->
-            val isSelected = currentRoute == tab.route
-            NavigationBarItem(
-                selected = isSelected,
-                onClick = { onTabClick(tab.route) },
-                icon = {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(62.dp)
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEach { tab ->
+                val isSelected = currentRoute == tab.route
+                val tint = if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onTabClick(tab.route) }
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = tab.label,
-                        modifier = Modifier.size(24.dp)
+                        tint = tint,
+                        modifier = Modifier.size(23.dp)
                     )
-                },
-                label = {
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.labelSmall
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = tint
                     )
-                },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                )
-            )
+                }
+            }
         }
     }
 }

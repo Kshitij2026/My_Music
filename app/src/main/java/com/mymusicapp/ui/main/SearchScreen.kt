@@ -62,7 +62,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mymusicapp.data.api.SpotifyEmbedHelper
 import com.mymusicapp.data.model.Track
-import com.mymusicapp.data.model.TrackSource
+import com.mymusicapp.ui.components.GlassSurface
+import com.mymusicapp.ui.components.NothingBrandHeader
 import com.mymusicapp.ui.components.TrackArtwork
 import com.mymusicapp.ui.player.PlayerViewModel
 import java.util.Locale
@@ -70,7 +71,9 @@ import java.util.Locale
 @Composable
 fun SearchScreen(
     viewModel: MainViewModel,
-    playerViewModel: PlayerViewModel
+    playerViewModel: PlayerViewModel,
+    glassEnabled: Boolean = true,
+    onAppearanceClick: () -> Unit = {}
 ) {
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
@@ -88,15 +91,15 @@ fun SearchScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Text(
-            text = "Search",
-            style = MaterialTheme.typography.displaySmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+        NothingBrandHeader(
+            title = "Search",
+            glassEnabled = glassEnabled,
+            onAppearanceClick = onAppearanceClick
         )
 
         SearchBar(
             queryText = searchQuery,
+            glassEnabled = glassEnabled,
             onQueryChange = { viewModel.updateSearchQuery(it) },
             onSearchClick = {
                 keyboardController?.hide()
@@ -166,41 +169,46 @@ fun SearchScreen(
 @Composable
 fun SearchBar(
     queryText: String,
+    glassEnabled: Boolean,
     onQueryChange: (String) -> Unit,
     onSearchClick: () -> Unit
 ) {
-    val colors = MaterialTheme.colorScheme
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TextField(
-            value = queryText,
-            onValueChange = onQueryChange,
-            modifier = Modifier.weight(1f),
-            placeholder = { Text("Songs, artists, or Spotify link") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search") },
-            trailingIcon = {
-                if (queryText.isNotBlank()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Clear")
-                    }
-                }
-            },
-            singleLine = true,
+        GlassSurface(
+            glassEnabled = glassEnabled,
             shape = RoundedCornerShape(14.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSearchClick() }),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = colors.surfaceContainerHigh,
-                unfocusedContainerColor = colors.surfaceContainerHigh,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent
+            solidColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.weight(1f)
+        ) {
+            TextField(
+                value = queryText,
+                onValueChange = onQueryChange,
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Songs, artists, or Spotify link") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search") },
+                trailingIcon = {
+                    if (queryText.isNotBlank()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear")
+                        }
+                    }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearchClick() }),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent
+                )
             )
-        )
+        }
 
         if (queryText.isNotBlank()) {
             Spacer(modifier = Modifier.width(8.dp))

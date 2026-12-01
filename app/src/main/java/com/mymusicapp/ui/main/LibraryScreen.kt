@@ -11,11 +11,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,19 +30,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mymusicapp.ui.components.EmptyLibraryState
 import com.mymusicapp.ui.components.HorizontalPlaylistList
 import com.mymusicapp.ui.components.HorizontalTrackList
+import com.mymusicapp.ui.components.NothingBrandHeader
 import com.mymusicapp.ui.components.SectionHeader
 import com.mymusicapp.ui.player.PlayerViewModel
 
 @Composable
 fun LibraryScreen(
     viewModel: MainViewModel,
-    playerViewModel: PlayerViewModel
+    playerViewModel: PlayerViewModel,
+    glassEnabled: Boolean = true,
+    onAppearanceClick: () -> Unit = {}
 ) {
     val downloadedTracks by viewModel.downloadedTracks.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
@@ -53,11 +55,16 @@ fun LibraryScreen(
     var newPlaylistName by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        LibraryHeader(onCreatePlaylistClick = { showCreatePlaylistDialog = true })
+        NothingBrandHeader(
+            title = "Library",
+            subtitle = "Your music collection",
+            glassEnabled = glassEnabled,
+            onAppearanceClick = onAppearanceClick
+        )
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
             item {
@@ -83,12 +90,30 @@ fun LibraryScreen(
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SectionHeader(
-                        title = "Playlists",
-                        count = playlists.size,
-                        actionLabel = "New",
-                        onSeeAllClick = { showCreatePlaylistDialog = true }
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BoxWeightWrapper(modifier = Modifier.weight(1f)) {
+                            SectionHeader(
+                                title = "Playlists",
+                                count = playlists.size,
+                                actionLabel = "New",
+                                onSeeAllClick = { showCreatePlaylistDialog = true }
+                            )
+                        }
+                        IconButton(
+                            onClick = { showCreatePlaylistDialog = true },
+                            modifier = Modifier.padding(end = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = "Create playlist",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                     if (playlists.isNotEmpty()) {
                         HorizontalPlaylistList(
                             playlists = playlists,
@@ -119,7 +144,7 @@ fun LibraryScreen(
                         EmptyLibraryState(
                             icon = Icons.Filled.Favorite,
                             title = "No Favorites",
-                            subtitle = "Tap the heart icon to save your favorite songs"
+                            subtitle = "Tap the star icon to save your favorite songs"
                         )
                     }
                 }
@@ -182,34 +207,11 @@ fun LibraryScreen(
 }
 
 @Composable
-fun LibraryHeader(onCreatePlaylistClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column {
-            Text(
-                text = "Library",
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Your music collection",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        IconButton(onClick = onCreatePlaylistClick) {
-            Icon(
-                imageVector = Icons.Filled.Add,
-                contentDescription = "New playlist",
-                tint = MaterialTheme.colorScheme.primary
-            )
-        }
+private fun BoxWeightWrapper(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    androidx.compose.foundation.layout.Box(modifier = modifier) {
+        content()
     }
 }

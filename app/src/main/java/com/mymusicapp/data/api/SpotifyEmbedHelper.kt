@@ -17,10 +17,8 @@ object SpotifyEmbedHelper {
     private val NEXT_DATA_REGEX = Regex("""<script id="__NEXT_DATA__"[^>]*>(.*?)</script>""")
     private val SPOTIFY_URL_REGEX = Regex("""open\.spotify\.com/(track|album|playlist)/([A-Za-z0-9]+)""")
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient
+        get() = ApiModule.sharedOkHttpClient
 
     fun isSpotifyUrl(input: String): Boolean = SPOTIFY_URL_REGEX.containsMatchIn(input)
 

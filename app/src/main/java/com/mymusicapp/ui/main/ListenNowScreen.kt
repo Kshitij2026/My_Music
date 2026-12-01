@@ -1,6 +1,5 @@
 package com.mymusicapp.ui.main
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,8 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,8 +39,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mymusicapp.data.api.SpotifyEmbedHelper
 import com.mymusicapp.data.model.Track
 import com.mymusicapp.ui.components.AlbumItem
+import com.mymusicapp.ui.components.GlassSurface
 import com.mymusicapp.ui.components.HorizontalAlbumList
 import com.mymusicapp.ui.components.HorizontalTrackList
+import com.mymusicapp.ui.components.NothingBrandHeader
 import com.mymusicapp.ui.components.SectionHeader
 import com.mymusicapp.ui.components.TrackArtwork
 import com.mymusicapp.ui.player.PlayerViewModel
@@ -53,6 +52,8 @@ import java.util.Calendar
 fun ListenNowScreen(
     viewModel: MainViewModel,
     playerViewModel: PlayerViewModel,
+    glassEnabled: Boolean = true,
+    onAppearanceClick: () -> Unit = {},
     onMoodClick: (String) -> Unit = {},
     onNavigateToLibrary: () -> Unit = {}
 ) {
@@ -64,7 +65,12 @@ fun ListenNowScreen(
     val isLoadingHome by viewModel.isLoadingHome.collectAsStateWithLifecycle()
 
     Column(modifier = Modifier.fillMaxSize()) {
-        ListenNowHeader()
+        NothingBrandHeader(
+            title = "Home",
+            subtitle = "Good ${getTimeOfDay()}",
+            glassEnabled = glassEnabled,
+            onAppearanceClick = onAppearanceClick
+        )
 
         if (isLoadingHome && listenNowTracks.isEmpty() && spotifyTopCharts.isEmpty()) {
             Box(
@@ -76,7 +82,7 @@ fun ListenNowScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp)
             ) {
                 val heroList = spotifyTopCharts.ifEmpty { listenNowTracks }
@@ -85,6 +91,7 @@ fun ListenNowScreen(
                     item {
                         FeaturedHeroCard(
                             track = heroTrack,
+                            glassEnabled = glassEnabled,
                             onPlayClick = { playerViewModel.playTrack(heroTrack, heroList, 0) }
                         )
                     }
@@ -204,17 +211,16 @@ fun ListenNowScreen(
 @Composable
 fun FeaturedHeroCard(
     track: Track,
+    glassEnabled: Boolean,
     onPlayClick: () -> Unit
 ) {
-    Card(
+    GlassSurface(
+        glassEnabled = glassEnabled,
+        shape = RoundedCornerShape(22.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .clickable { onPlayClick() },
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+            .clickable { onPlayClick() }
     ) {
         Box(
             modifier = Modifier
@@ -222,9 +228,9 @@ fun FeaturedHeroCard(
                 .background(
                     Brush.linearGradient(
                         colors = listOf(
-                            Color(0xFFFA243C).copy(alpha = 0.42f),
-                            Color(0xFF1F1625),
-                            Color(0xFF121216)
+                            Color(0xFFFA243C).copy(alpha = if (glassEnabled) 0.28f else 0.42f),
+                            Color(0xFF1F1625).copy(alpha = if (glassEnabled) 0.55f else 0.92f),
+                            Color(0xFF121216).copy(alpha = if (glassEnabled) 0.65f else 0.96f)
                         )
                     )
                 )
@@ -285,32 +291,11 @@ fun FeaturedHeroCard(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Play Full Track", style = MaterialTheme.typography.labelLarge)
+                        Text("Play", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-fun ListenNowHeader() {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-    ) {
-        Text(
-            text = "Listen Now",
-            style = MaterialTheme.typography.displaySmall,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "Good ${getTimeOfDay()}",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 

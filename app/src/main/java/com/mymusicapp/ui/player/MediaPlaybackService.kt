@@ -13,6 +13,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -77,8 +78,17 @@ class MediaPlaybackService : MediaSessionService() {
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
             .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(8000)
+            .setReadTimeoutMs(10000)
+
+        // Tuned LoadControl for fast seamless playback start (~350ms instead of 2500ms default)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(2500, 20000, 350, 800)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
 
         val player = ExoPlayer.Builder(this)
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(httpDataSourceFactory))
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
@@ -155,8 +165,8 @@ class MediaPlaybackService : MediaSessionService() {
         resolveJob?.cancel()
         resolveJob = serviceScope.launch {
             val repository = (application as MyMusicApplication).getRepository()
+            launch(Dispatchers.IO) { runCatching { repository.recordTrackPlayed(track) } }
             val resolvedResult = withContext(Dispatchers.IO) {
-                repository.recordTrackPlayed(track)
                 repository.resolveStream(track)
             }
 
@@ -178,6 +188,12 @@ class MediaPlaybackService : MediaSessionService() {
                         player.setMediaItem(mediaItem)
                         player.prepare()
                         player.playWhenReady = true
+                    }
+
+                    // Pre-resolve the next 2 tracks in the queue so Next/Auto-advance is instant
+                    val upcoming = trackQueue.drop(currentQueueIndex + 1).take(2)
+                    if (upcoming.isNotEmpty()) {
+                        repository.prefetchTracks(upcoming)
                     }
                 }
                 is Result.Failure -> {

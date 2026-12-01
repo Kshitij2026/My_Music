@@ -21,12 +21,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 class OkHttpNewPipeDownloader(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private val client: OkHttpClient = ApiModule.sharedOkHttpClient
 ) : Downloader() {
 
     @Throws(IOException::class, ReCaptchaException::class)

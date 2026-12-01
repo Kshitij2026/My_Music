@@ -1,8 +1,13 @@
 package com.mymusicapp.ui.main
 
+import android.app.Application
+import android.content.Context
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.mymusicapp.MyMusicApplication
+import com.mymusicapp.data.Constants
 import com.mymusicapp.data.api.SpotifyEmbedHelper
 import com.mymusicapp.data.model.PlaylistEntity
 import com.mymusicapp.data.model.Track
@@ -17,8 +22,21 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class MainViewModel(
+    application: Application,
     private val repository: MusicRepository
-) : ViewModel() {
+) : AndroidViewModel(application) {
+
+    private val prefs = application.getSharedPreferences("nothing_music_prefs", Context.MODE_PRIVATE)
+
+    private val _glassEffectEnabled = MutableStateFlow(
+        prefs.getBoolean(Constants.PREF_GLASS_EFFECT, true)
+    )
+    val glassEffectEnabled: StateFlow<Boolean> = _glassEffectEnabled
+
+    private val _ambientModeEnabled = MutableStateFlow(
+        prefs.getBoolean(Constants.PREF_AMBIENT_MODE, true)
+    )
+    val ambientModeEnabled: StateFlow<Boolean> = _ambientModeEnabled
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery
@@ -80,6 +98,16 @@ class MainViewModel(
         loadInitialData()
     }
 
+    fun setGlassEffectEnabled(enabled: Boolean) {
+        _glassEffectEnabled.value = enabled
+        prefs.edit().putBoolean(Constants.PREF_GLASS_EFFECT, enabled).apply()
+    }
+
+    fun setAmbientModeEnabled(enabled: Boolean) {
+        _ambientModeEnabled.value = enabled
+        prefs.edit().putBoolean(Constants.PREF_AMBIENT_MODE, enabled).apply()
+    }
+
     private fun loadInitialData() {
         _browseCategories.value = getDefaultCategories()
         loadTrendingTracks()
@@ -106,9 +134,11 @@ class MainViewModel(
 
             if (trendingResult is Result.Success) {
                 _listenNowTracks.value = trendingResult.value
+                repository.prefetchTracks(trendingResult.value.take(2))
             }
             if (spotifyResult is Result.Success) {
                 _spotifyTopCharts.value = spotifyResult.value
+                repository.prefetchTracks(spotifyResult.value.take(3))
             }
             if (youtubeResult is Result.Success) {
                 _youtubeTrending.value = youtubeResult.value
@@ -166,6 +196,7 @@ class MainViewModel(
             when (result) {
                 is Result.Success -> {
                     _searchResults.value = result.value
+                    repository.prefetchTracks(result.value.take(3))
                 }
                 is Result.Failure -> {
                     _searchError.value = result.exception.message ?: "Search failed"
@@ -251,12 +282,13 @@ class MainViewModel(
 }
 
 class MainViewModelFactory(
+    private val application: MyMusicApplication,
     private val repository: MusicRepository
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(MainViewModel::class.java)) {
-            return MainViewModel(repository) as T
+            return MainViewModel(application, repository) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

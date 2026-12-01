@@ -17,10 +17,8 @@ object JioSaavnHelper {
 
     private const val DES_KEY = "38346591"
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient
+        get() = ApiModule.sharedOkHttpClient
 
     fun searchSongs(query: String, limit: Int = 20): List<Track> {
         return try {

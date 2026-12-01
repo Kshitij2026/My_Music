@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 data class ResolvedStream(
@@ -97,6 +98,7 @@ interface MusicRepository {
     // Streaming
     suspend fun resolveStream(track: Track): Result<ResolvedStream>
     suspend fun resolveStreamUrl(track: Track): Result<String>
+    fun prefetchTracks(tracks: List<Track>)
 
     // Lyrics
     suspend fun getLyrics(track: Track): Result<List<LyricLine>>
@@ -145,6 +147,31 @@ class MusicRepositoryImpl(
     private val playlistDao = database.playlistDao()
 
     private val atomicDownloadCount = AtomicInteger(0)
+
+    private data class CachedStream(
+        val stream: ResolvedStream,
+        val cachedAtMs: Long
+    )
+
+    private val streamCache = ConcurrentHashMap<String, CachedStream>()
+    private val inFlightPrefetches = ConcurrentHashMap.newKeySet<String>()
+    private val streamCacheTtlMs = 2 * 60 * 60 * 1000L // 2 hours
+
+    override fun prefetchTracks(tracks: List<Track>) {
+        tracks.take(4).forEach { track ->
+            val cached = streamCache[track.id]
+            val fresh = cached != null && (System.currentTimeMillis() - cached.cachedAtMs) < streamCacheTtlMs
+            if (fresh || !inFlightPrefetches.add(track.id)) return@forEach
+
+            scope.launch(Dispatchers.IO) {
+                try {
+                    resolveStream(track)
+                } finally {
+                    inFlightPrefetches.remove(track.id)
+                }
+            }
+        }
+    }
 
     override suspend fun searchTracks(query: String, limit: Int): Result<List<Track>> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
@@ -339,6 +366,12 @@ class MusicRepositoryImpl(
     }
 
     override suspend fun resolveStream(track: Track): Result<ResolvedStream> = withContext(Dispatchers.IO) {
+        // 0. Instant cache hit
+        val cached = streamCache[track.id]
+        if (cached != null && (System.currentTimeMillis() - cached.cachedAtMs) < streamCacheTtlMs) {
+            return@withContext Result.success(cached.stream)
+        }
+
         // 1. Prefer downloaded local file when available
         val localTrack = trackDao.getTrackById(track.id)
         if (localTrack?.isDownloaded == true && !localTrack.localFilePath.isNullOrBlank()) {
@@ -359,7 +392,7 @@ class MusicRepositoryImpl(
         }
 
         // 2. Resolve full stream by source
-        when (track.source) {
+        val result = when (track.source) {
             TrackSource.YOUTUBE -> resolveYouTubeByVideoId(track.id.removePrefix("youtube_"), track)
             TrackSource.PIPED -> resolveYouTubeByVideoId(track.id.removePrefix("piped_"), track)
             TrackSource.INVIDIOUS -> resolveYouTubeByVideoId(track.id.removePrefix("invidious_"), track)
@@ -406,6 +439,11 @@ class MusicRepositoryImpl(
                 }
             }
         }
+
+        if (result is Result.Success && !result.value.isPreviewOnly) {
+            streamCache[track.id] = CachedStream(result.value, System.currentTimeMillis())
+        }
+        result
     }
 
     private suspend fun resolveYouTubeByVideoId(videoId: String, track: Track): Result<ResolvedStream> {
@@ -429,18 +467,22 @@ class MusicRepositoryImpl(
         return resolveFullAudioForMetadataTrack(track)
     }
 
-    private suspend fun resolveFullAudioForMetadataTrack(track: Track): Result<ResolvedStream> {
+    private suspend fun resolveFullAudioForMetadataTrack(track: Track): Result<ResolvedStream> = coroutineScope {
         val cleanTitle = cleanTrackTitle(track.title)
         val cleanArtist = track.artist.substringBefore(",").substringBefore("&").trim()
         val searchQuery = "$cleanTitle $cleanArtist".trim()
 
-        // 1. Official JioSaavn API (full 320kbps AAC streams)
-        val saavnCandidates = JioSaavnHelper.searchSongs(searchQuery, 8)
+        // Race JioSaavn and YouTube Music search in parallel so there is zero sequential stall
+        val saavnDeferred = async { JioSaavnHelper.searchSongs(searchQuery, 6) }
+        val ytDeferred = async { YouTubeExtractorHelper.searchYouTubeMusic(searchQuery, 5) }
+
+        val saavnCandidates = saavnDeferred.await()
         val bestSaavn = findBestTrackMatch(track.title, track.artist, saavnCandidates)
             ?: saavnCandidates.firstOrNull { !it.streamUrl.isNullOrBlank() }
         val saavnUrl = bestSaavn?.streamUrl
         if (!saavnUrl.isNullOrBlank()) {
-            return Result.success(
+            ytDeferred.cancel()
+            return@coroutineScope Result.success(
                 ResolvedStream(
                     url = saavnUrl,
                     isPreviewOnly = false,
@@ -449,8 +491,7 @@ class MusicRepositoryImpl(
             )
         }
 
-        // 2. YouTube Music on-device search + NewPipeExtractor stream extraction
-        val ytCandidates = YouTubeExtractorHelper.searchYouTubeMusic(searchQuery, 6)
+        val ytCandidates = ytDeferred.await()
         val orderedYt = buildList {
             findBestTrackMatch(track.title, track.artist, ytCandidates)?.let { add(it) }
             addAll(ytCandidates)
@@ -460,33 +501,39 @@ class MusicRepositoryImpl(
             val videoId = candidate.id.removePrefix("youtube_")
             val directUrl = YouTubeExtractorHelper.extractYouTubeAudioUrl(videoId)
             if (!directUrl.isNullOrBlank()) {
-                return Result.success(ResolvedStream(directUrl, isPreviewOnly = false, qualityLabel = "YouTube Audio"))
+                return@coroutineScope Result.success(
+                    ResolvedStream(directUrl, isPreviewOnly = false, qualityLabel = "YouTube Audio")
+                )
             }
         }
 
-        // 3. SoundCloud via NewPipeExtractor
+        // SoundCloud via NewPipeExtractor
         val scCandidates = YouTubeExtractorHelper.searchSoundCloud(searchQuery, 4)
         for (candidate in scCandidates.take(2)) {
             val scUrl = candidate.downloadUrl ?: continue
             val directUrl = YouTubeExtractorHelper.extractSoundCloudAudioUrl(scUrl)
             if (!directUrl.isNullOrBlank()) {
-                return Result.success(ResolvedStream(directUrl, isPreviewOnly = false, qualityLabel = "SoundCloud"))
+                return@coroutineScope Result.success(
+                    ResolvedStream(directUrl, isPreviewOnly = false, qualityLabel = "SoundCloud")
+                )
             }
         }
 
-        // 4. Piped / Invidious fallback
+        // Piped fallback
         val pipedMatches = searchPiped(searchQuery)
         for (candidate in pipedMatches.take(2)) {
             val videoId = candidate.id.removePrefix("piped_")
             val stream = resolvePipedStream(videoId)
             if (stream is Result.Success) {
-                return Result.success(ResolvedStream(stream.value, isPreviewOnly = false, qualityLabel = "YouTube • Piped"))
+                return@coroutineScope Result.success(
+                    ResolvedStream(stream.value, isPreviewOnly = false, qualityLabel = "YouTube • Piped")
+                )
             }
         }
 
-        // 5. Last resort: 30s preview URL (marked explicitly as preview)
+        // Last resort: 30s preview URL (marked explicitly as preview)
         val preview = track.streamUrl ?: track.downloadUrl
-        return if (!preview.isNullOrBlank()) {
+        if (!preview.isNullOrBlank()) {
             Result.success(ResolvedStream(preview, isPreviewOnly = true, qualityLabel = "30s Preview"))
         } else {
             Result.failure(Exception("Could not find a playable stream for ${track.title}"))

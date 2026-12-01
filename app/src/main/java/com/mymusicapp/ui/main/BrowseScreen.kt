@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -36,17 +37,22 @@ private val categoryAccentColors = listOf(
 fun BrowseScreen(
     viewModel: MainViewModel,
     playerViewModel: PlayerViewModel,
+    glassEnabled: Boolean = true,
+    onAppearanceClick: () -> Unit = {},
     onCategorySelected: (String) -> Unit = {}
 ) {
     val categories by viewModel.browseCategories.collectAsStateWithLifecycle()
     val categoryTracks by viewModel.categoryTracks.collectAsStateWithLifecycle()
 
     Column(modifier = Modifier.fillMaxSize()) {
-        BrowseHeader()
+        BrowseHeader(
+            glassEnabled = glassEnabled,
+            onAppearanceClick = onAppearanceClick
+        )
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             item {
@@ -72,7 +78,7 @@ fun BrowseScreen(
                                 )
                             }
                             if (pair.size == 1) {
-                                androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
