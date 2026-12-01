@@ -44,6 +44,7 @@ import com.mymusicapp.MyMusicApplication
 import com.mymusicapp.R
 import com.mymusicapp.data.Constants
 import com.mymusicapp.data.api.ApiModule
+import com.mymusicapp.data.api.YouTubeChunkedDataSource
 import com.mymusicapp.data.model.Track
 import com.mymusicapp.data.repository.ResolvedStream
 import com.mymusicapp.data.repository.Result
@@ -120,9 +121,11 @@ class MediaPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        // Resilient streaming OkHttp client + load retry policy for screen-off / mobile handoff playback
-        val okHttpDataSourceFactory = OkHttpDataSource.Factory(ApiModule.streamingOkHttpClient)
-            .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+        // Resilient streaming OkHttp client + bounded YouTube range chunks + load retry policy
+        val dataSourceFactory = YouTubeChunkedDataSource.Factory(
+            OkHttpDataSource.Factory(ApiModule.streamingOkHttpClient)
+                .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+        )
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(2000, 15000, 250, 600)
@@ -133,7 +136,7 @@ class MediaPlaybackService : MediaSessionService() {
             .setLoadControl(loadControl)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(this)
-                    .setDataSourceFactory(okHttpDataSourceFactory)
+                    .setDataSourceFactory(dataSourceFactory)
                     .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
             )
             .setAudioAttributes(audioAttributes, true)
@@ -330,6 +333,10 @@ class MediaPlaybackService : MediaSessionService() {
         resolveJob = serviceScope.launch {
             val repository = (application as MyMusicApplication).getRepository()
             launch(Dispatchers.IO) { runCatching { repository.recordTrackPlayed(track) } }
+            val upcomingNow = trackQueue.drop(currentQueueIndex + 1).take(2)
+            if (upcomingNow.isNotEmpty()) {
+                repository.prefetchTracks(upcomingNow)
+            }
             val resolvedResult = withContext(Dispatchers.IO) {
                 if (videoModeEnabled) {
                     val videoRes = repository.resolveVideoStream(track)
@@ -864,8 +871,10 @@ class MediaPlaybackService : MediaSessionService() {
     private fun buildPlaybackMediaSource(resolved: ResolvedStream, track: Track): MediaSource {
         val ua = resolved.userAgent
             ?: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-        val httpFactory = OkHttpDataSource.Factory(ApiModule.streamingOkHttpClient)
-            .setUserAgent(ua)
+        val httpFactory = YouTubeChunkedDataSource.Factory(
+            OkHttpDataSource.Factory(ApiModule.streamingOkHttpClient)
+                .setUserAgent(ua)
+        )
         val sourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(httpFactory)
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))

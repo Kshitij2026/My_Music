@@ -1,7 +1,13 @@
 package com.mymusicapp
 
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 import com.mymusicapp.data.api.JioSaavnHelper
 import com.mymusicapp.data.api.SpotifyEmbedHelper
+import com.mymusicapp.data.api.YouTubeChunkedDataSource
 import com.mymusicapp.data.api.YouTubeExtractorHelper
 import com.mymusicapp.data.model.PlaylistEntity
 import com.mymusicapp.data.model.Track
@@ -19,6 +25,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.Mockito
 
 class MusicAppUnitTest {
 
@@ -256,5 +263,126 @@ class MusicAppUnitTest {
         )
         assertFalse(excluded.any { it.id == "js_pa" })
         assertEquals("js_as", excluded.first().id)
+    }
+
+    @Test
+    fun youtubeChunkedDataSource_splitsGoogleVideoRequestsIntoBoundedChunks() {
+        assertTrue(
+            YouTubeChunkedDataSource.shouldChunkRequest(
+                host = "rr3---sn-gwpa-qxal.googlevideo.com",
+                encodedQuery = "expire=12345&itag=140",
+                httpMethod = DataSpec.HTTP_METHOD_GET,
+                length = C.LENGTH_UNSET.toLong(),
+                chunkSizeBytes = 1000L
+            )
+        )
+        assertFalse(
+            YouTubeChunkedDataSource.shouldChunkRequest(
+                host = "aac.saavncdn.com",
+                encodedQuery = null,
+                httpMethod = DataSpec.HTTP_METHOD_GET,
+                length = C.LENGTH_UNSET.toLong(),
+                chunkSizeBytes = 1000L
+            )
+        )
+        assertFalse(
+            YouTubeChunkedDataSource.shouldChunkRequest(
+                host = "rr3---sn-gwpa-qxal.googlevideo.com",
+                encodedQuery = "itag=140&range=0-1000",
+                httpMethod = DataSpec.HTTP_METHOD_GET,
+                length = C.LENGTH_UNSET.toLong(),
+                chunkSizeBytes = 1000L
+            )
+        )
+        assertEquals(
+            3_449_447L,
+            YouTubeChunkedDataSource.parseTotalLengthFromContentRange(
+                mapOf("content-range" to listOf("bytes 0-524287/3449447"))
+            )
+        )
+
+        val payload = ByteArray(2300) { idx -> (idx % 251).toByte() }
+        val recordedSpecs = mutableListOf<Pair<Long, Long>>()
+        val fakeUpstream = object : DataSource {
+            private var pos = 0
+            private var remaining = 0
+            private var activeUri: Uri? = null
+            private var headers: Map<String, List<String>> = emptyMap()
+
+            override fun addTransferListener(transferListener: TransferListener) {}
+
+            override fun open(dataSpec: DataSpec): Long {
+                recordedSpecs.add(dataSpec.position to dataSpec.length)
+                activeUri = dataSpec.uri
+                pos = dataSpec.position.toInt()
+                val reqLen = if (dataSpec.length == C.LENGTH_UNSET.toLong()) {
+                    payload.size - pos
+                } else {
+                    minOf(dataSpec.length.toInt(), payload.size - pos)
+                }
+                remaining = reqLen.coerceAtLeast(0)
+                val endInclusive = pos + remaining - 1
+                headers = mapOf("Content-Range" to listOf("bytes $pos-$endInclusive/${payload.size}"))
+                return remaining.toLong()
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (remaining <= 0) return C.RESULT_END_OF_INPUT
+                val count = minOf(length, remaining)
+                System.arraycopy(payload, pos, buffer, offset, count)
+                pos += count
+                remaining -= count
+                return count
+            }
+
+            override fun getUri(): Uri? = activeUri
+            override fun getResponseHeaders(): Map<String, List<String>> = headers
+            override fun close() {
+                remaining = 0
+            }
+        }
+
+        val mockUri = Mockito.mock(Uri::class.java)
+        Mockito.`when`(mockUri.host).thenReturn("rr1---sn-gwpa-qxal.googlevideo.com")
+        Mockito.`when`(mockUri.encodedQuery).thenReturn("itag=140")
+
+        val chunked = YouTubeChunkedDataSource(fakeUpstream, chunkSizeBytes = 1000L)
+        val totalLen = chunked.open(DataSpec.Builder().setUri(mockUri).setPosition(0L).build())
+        assertEquals(2300L, totalLen)
+
+        val actual = ByteArray(2300)
+        var readTotal = 0
+        val tmp = ByteArray(400)
+        while (true) {
+            val n = chunked.read(tmp, 0, tmp.size)
+            if (n == C.RESULT_END_OF_INPUT) break
+            System.arraycopy(tmp, 0, actual, readTotal, n)
+            readTotal += n
+        }
+        chunked.close()
+
+        assertEquals(2300, readTotal)
+        assertTrue(payload.contentEquals(actual))
+        assertEquals(
+            listOf(0L to 1000L, 1000L to 1000L, 2000L to 300L),
+            recordedSpecs
+        )
+
+        // Verify seeked open() also issues bounded chunks from the seek offset
+        recordedSpecs.clear()
+        val seekRemaining = chunked.open(DataSpec.Builder().setUri(mockUri).setPosition(1200L).build())
+        assertEquals(1100L, seekRemaining)
+        val seekBuf = ByteArray(1100)
+        var seekTotal = 0
+        while (true) {
+            val n = chunked.read(tmp, 0, tmp.size)
+            if (n == C.RESULT_END_OF_INPUT) break
+            System.arraycopy(tmp, 0, seekBuf, seekTotal, n)
+            seekTotal += n
+        }
+        chunked.close()
+        assertEquals(1100, seekTotal)
+        assertTrue(payload.copyOfRange(1200, 2300).contentEquals(seekBuf))
+        assertEquals(listOf(1200L to 1000L, 2200L to 100L), recordedSpecs)
     }
 }

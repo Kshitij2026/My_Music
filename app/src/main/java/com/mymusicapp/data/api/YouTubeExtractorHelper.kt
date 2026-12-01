@@ -23,6 +23,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 class OkHttpNewPipeDownloader(
     private val client: OkHttpClient = ApiModule.sharedOkHttpClient
@@ -104,8 +105,13 @@ object YouTubeExtractorHelper {
     private val audioUrlCache = ConcurrentHashMap<String, YouTubeAudioStreamResult>()
     private val videoUrlCache = ConcurrentHashMap<String, YouTubeVideoStreamResult>()
 
-    private val client: OkHttpClient
-        get() = ApiModule.sharedOkHttpClient
+    private val innerTubeClient: OkHttpClient by lazy {
+        ApiModule.sharedOkHttpClient.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(6, TimeUnit.SECONDS)
+            .build()
+    }
 
     fun ensureInitialized() {
         if (!initialized) {
@@ -682,7 +688,7 @@ object YouTubeExtractorHelper {
             .header("Origin", origin)
             .header("Content-Type", "application/json; charset=utf-8")
             .build()
-        return client.newCall(req).execute().use { res ->
+        return innerTubeClient.newCall(req).execute().use { res ->
             if (!res.isSuccessful) null else res.body?.string()
         }
     }

@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URL
@@ -781,12 +782,12 @@ class MusicRepositoryImpl(
             )
         }
 
-        // 2. Fallback to Piped / Invidious
-        val piped = resolvePipedStream(videoId)
+        // 2. Timeboxed fallback to Piped / Invidious so dead proxy instances don't stall playback
+        val piped = withTimeoutOrNull(2500L) { resolvePipedStream(videoId) }
         if (piped is Result.Success) {
             return Result.success(ResolvedStream(piped.value, isPreviewOnly = false, qualityLabel = "YouTube • Piped"))
         }
-        val invidious = resolveInvidiousStream(videoId)
+        val invidious = withTimeoutOrNull(2500L) { resolveInvidiousStream(videoId) }
         if (invidious is Result.Success) {
             return Result.success(ResolvedStream(invidious.value, isPreviewOnly = false, qualityLabel = "YouTube • Invidious"))
         }
